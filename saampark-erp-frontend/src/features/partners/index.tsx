@@ -1,0 +1,128 @@
+"use client";
+
+import * as React from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { CheckCircle2, Handshake, Plus } from "lucide-react";
+import { toast } from "sonner";
+import { apiClient } from "@/common/utility/apiClient";
+import { Tabs } from "@/common/components/Tabs";
+import { AppPopup } from "@/common/components/AppPopup";
+import { SearchableSelect } from "@/common/components/SearchableSelect";
+import { StatusBadge } from "@/common/components/StatusBadge";
+import { Badge } from "@/common/components/ui/badge";
+import { Button } from "@/common/components/ui/button";
+import { Input } from "@/common/components/ui/input";
+import { Label } from "@/common/components/ui/label";
+
+interface PartnerRow { id: string; partnerCode: string; companyOrAgencyName: string | null; defaultRateValue: number | string; defaultPayoutType: string; upiId: string | null; user: { id: string; fullName: string; email: string } }
+interface EarningPayoutRow { id: string; sourceType: string; roleLabel: string; earnedAmount: number | string; status: string; user: { fullName: string; email: string }; project?: { projectCode: string } | null; invoice?: { invoiceNo: string } | null }
+interface MyRefData { referredLeads: Array<{ id: string; leadCode: string; businessName: string; status: string }>; referredInvoices: Array<{ id: string; invoiceNo: string; grandTotal: number | string; referralCommissionAmount: number | string | null; referralCommissionStatus: string }> }
+
+export function PartnersIndex() {
+  const qc = useQueryClient();
+  const [tab, setTab] = React.useState("partners");
+  const [open, setOpen] = React.useState(false);
+  const [userId, setUserId] = React.useState("");
+  const [agency, setAgency] = React.useState("");
+  const [rate, setRate] = React.useState(10);
+  const [upiId, setUpiId] = React.useState("");
+
+  const { data: partners = [] } = useQuery({ queryKey: ["erp-partners"], queryFn: async () => (await apiClient.get<PartnerRow[]>("/api/partners")).data });
+  const { data: earnings = [] } = useQuery({ queryKey: ["erp-all-earnings"], queryFn: async () => (await apiClient.get<EarningPayoutRow[]>("/api/partners/earnings")).data });
+  const { data: myRefs } = useQuery({ queryKey: ["erp-my-referrals"], queryFn: async () => (await apiClient.get<MyRefData>("/api/partners/my-referrals")).data });
+  const { data: users = [] } = useQuery({ queryKey: ["rbac-users"], queryFn: async () => (await apiClient.get<Array<{ id: string; fullName: string; email: string }>>("/api/rbac/users")).data });
+
+  const saveMut = useMutation({
+    mutationFn: async () => apiClient.post("/api/partners", { userId, companyOrAgencyName: agency || undefined, defaultRateValue: rate, upiId: upiId || undefined }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["erp-partners"] }); toast.success("Partner profile saved"); setOpen(false); },
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Failed"),
+  });
+
+  const payoutMut = useMutation({
+    mutationFn: async ({ id, status }: { id: string; status: "APPROVED" | "PAID" }) =>
+      apiClient.post(`/api/partners/earnings/${id}/payout`, { status, payoutMode: "UPI", payoutReference: `UTR-${Date.now()}` }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["erp-all-earnings"] }); toast.success("Payout status updated"); },
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Super Admin required"),
+  });
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h1 className="text-lg font-extrabold tracking-tight inline-flex items-center gap-2"><Handshake size={18} className="text-primary" /> Partners, Referrals &amp; Commission Payouts</h1>
+          <p className="text-xs text-muted-foreground">Manage external Partners, track any user&apos;s referrals &amp; approve/disburse eligible earnings.</p>
+        </div>
+        <Button size="sm" onClick={() => setOpen(true)}><Plus size={14} /> Add Partner Profile</Button>
+      </div>
+
+      <Tabs
+        activeTab={tab}
+        onChange={setTab}
+        tabs={[
+          { id: "partners", label: `Partners (${partners.length})` },
+          { id: "payouts", label: `Commission Payout Queue (${earnings.length})` },
+          { id: "my-referrals", label: `My Referrals (${myRefs?.referredInvoices.length ?? 0})` },
+        ]}
+      />
+
+      {tab === "partners" && (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+          {partners.map((p) => (
+            <div key={p.id} className="card-3d p-4 space-y-1.5 text-xs">
+              <div className="flex justify-between items-start"><span className="font-extrabold text-sm">{p.user.fullName}</span><Badge tone="blue">{p.partnerCode}</Badge></div>
+              <p className="text-muted-foreground">{p.companyOrAgencyName || p.user.email}</p>
+              <p className="font-semibold text-primary">Default Rate: {Number(p.defaultRateValue)} ({p.defaultPayoutType}) {p.upiId ? `• UPI: ${p.upiId}` : ""}</p>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {tab === "payouts" && (
+        <div className="card-3d overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead className="bg-muted border-b border-border"><tr><th className="p-2.5 text-left">Earner</th><th className="p-2.5 text-left">Source / Ref</th><th className="p-2.5 text-right">Amount</th><th className="p-2.5 text-center">Status</th><th className="p-2.5 text-right">Payout Action</th></tr></thead>
+            <tbody className="divide-y divide-border/70">
+              {earnings.map((e) => (
+                <tr key={e.id}>
+                  <td className="p-2.5"><p className="font-bold">{e.user.fullName}</p><p className="text-[11px] text-muted-foreground">{e.roleLabel}</p></td>
+                  <td className="p-2.5 font-mono">{e.sourceType} {e.project?.projectCode || e.invoice?.invoiceNo || ""}</td>
+                  <td className="p-2.5 text-right font-extrabold text-emerald-600">₹{Number(e.earnedAmount).toLocaleString("en-IN")}</td>
+                  <td className="p-2.5 text-center"><StatusBadge status={e.status} /></td>
+                  <td className="p-2.5 text-right">
+                    {e.status === "ELIGIBLE" && (
+                      <Button size="sm" variant="success" onClick={() => payoutMut.mutate({ id: e.id, status: "PAID" })}><CheckCircle2 size={12} /> Mark Paid</Button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {tab === "my-referrals" && (
+        <div className="card-3d p-4 space-y-2 text-xs">
+          <p className="font-bold">Invoices You Referred ({myRefs?.referredInvoices.length ?? 0})</p>
+          {(myRefs?.referredInvoices ?? []).map((inv) => (
+            <div key={inv.id} className="flex justify-between items-center border-b border-border/60 pb-1.5">
+              <span className="font-mono font-semibold">{inv.invoiceNo} (₹{Number(inv.grandTotal).toLocaleString("en-IN")})</span>
+              <div className="flex items-center gap-2">
+                <span className="font-bold text-emerald-600">₹{Number(inv.referralCommissionAmount || 0).toLocaleString("en-IN")}</span>
+                <StatusBadge status={inv.referralCommissionStatus} />
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <AppPopup visible={open} onClose={() => setOpen(false)} title="Save Partner / Referrer Profile" size="md" footer={<><Button onClick={() => saveMut.mutate()} isLoading={saveMut.isPending}>Save Partner</Button><Button variant="secondary" onClick={() => setOpen(false)}>Cancel</Button></>}>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="sm:col-span-2"><Label required>User Account</Label><SearchableSelect options={users.map((u) => ({ value: u.id, label: u.fullName, subtitle: u.email }))} value={userId} onChange={setUserId} placeholder="Search user..." /></div>
+          <div><Label>Agency / Firm Name</Label><Input value={agency} onChange={(e) => setAgency(e.target.value)} /></div>
+          <div><Label>Default Commission %</Label><Input type="number" value={rate} onChange={(e) => setRate(Number(e.target.value))} /></div>
+          <div className="sm:col-span-2"><Label>UPI ID for Payouts</Label><Input value={upiId} onChange={(e) => setUpiId(e.target.value)} placeholder="partner@okaxis" /></div>
+        </div>
+      </AppPopup>
+    </div>
+  );
+}

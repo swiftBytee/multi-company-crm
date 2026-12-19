@@ -1,0 +1,158 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { apiClient } from "@/common/utility/apiClient";
+import type { InvoiceFormValues, InvoiceRecord, ReceiptFormValues } from "../schemas/invoice.schema";
+
+export const INVOICES_KEY = ["erp-invoices"] as const;
+
+export interface BillableSourcesData {
+  projects: Array<{
+    id: string;
+    projectCode: string;
+    title: string;
+    status: string;
+    engagementId: string | null;
+    milestones: Array<{ id: string; title: string; isCompleted: boolean }>;
+    engagement?: { id: string; totalContractValue: number | string; unitCyclePrice: number | string; billingType: "GST" | "NON_GST"; gstRate: number | string } | null;
+  }>;
+  engagements: Array<{
+    id: string;
+    engagementCode: string;
+    billingType: "GST" | "NON_GST";
+    unitCyclePrice: number | string;
+    gstRate: number | string;
+    service: { id: string; name: string; hsnSacCode: string | null; gstRate: number | string };
+    plan?: { id: string; name: string } | null;
+    installments: Array<{ id: string; installmentNo: number; label: string; dueDate: string; baseAmount: number | string; totalAmount: number | string; paidAmount: number | string; status: string; invoiceId: string | null }>;
+    serviceCycles: Array<{
+      id: string;
+      cycleNumber: number;
+      cycleLabel: string;
+      deliverables: Array<{ id: string; taskMasterId: string | null; title: string; targetCount: number; completedCount: number; unitLabel: string }>;
+    }>;
+  }>;
+  quotations: Array<{
+    id: string;
+    quotationNo: string;
+    docType: string;
+    billingType: "GST" | "NON_GST";
+    status: string;
+    discountType: "FLAT" | "PERCENTAGE";
+    discountValue: number | string;
+    grandTotal: number | string;
+    items: Array<{ id: string; serviceId: string; description: string; durationCycles: number; unitPrice: number | string; setupFee: number | string; discountAmount: number | string; gstRate: number | string; service?: { hsnSacCode: string | null } | null }>;
+  }>;
+  legalRecords: Array<{
+    id: string;
+    recordCode: string;
+    title: string;
+    status: string;
+    category: { id: string; name: string; code: string };
+    service?: { id: string; name: string; hsnSacCode: string | null; gstRate: number | string } | null;
+    renewalHistory: Array<{ id: string; acknowledgmentNo: string | null; govtFeePaid: number | string; serviceFeeCharged: number | string; linkedInvoiceId: string | null }>;
+  }>;
+  services: Array<{ id: string; name: string; code: string; hsnSacCode: string | null; gstRate: number | string; category?: { name: string } }>;
+  deliverableTasks: Array<{ id: string; code: string; name: string; defaultUnitLabel: string }>;
+}
+
+export function useBillableSources(clientId?: string | null) {
+  return useQuery({
+    queryKey: ["erp-billable-sources", clientId],
+    enabled: Boolean(clientId),
+    queryFn: async () => (await apiClient.get<BillableSourcesData>(`/api/billing/billable-sources/${clientId}`)).data,
+  });
+}
+
+export function useInvoices(filters?: { billingType?: string; isReferred?: boolean }) {
+  return useQuery({
+    queryKey: [...INVOICES_KEY, filters],
+    queryFn: async () =>
+      (
+        await apiClient.get<InvoiceRecord[]>("/api/billing/invoices", {
+          billingType: filters?.billingType || undefined,
+          isReferred: filters?.isReferred ? "true" : undefined,
+        })
+      ).data,
+  });
+}
+
+export function useInvoiceById(id: string | null) {
+  return useQuery({
+    queryKey: ["erp-invoice-detail", id],
+    enabled: Boolean(id),
+    queryFn: async () => (await apiClient.get<InvoiceRecord>(`/api/billing/invoices/${id}`)).data,
+  });
+}
+
+export function useCreateInvoice() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: InvoiceFormValues) =>
+      (
+        await apiClient.post<InvoiceRecord>("/api/billing/invoices", {
+          ...v,
+          projectId: v.projectId || null,
+          engagementId: v.engagementId || null,
+          quotationId: v.quotationId || null,
+          legalRecordId: v.legalRecordId || null,
+          legalRenewalId: v.legalRenewalId || null,
+          deliveryAssigneeUserId: v.deliveryAssigneeUserId || null,
+          deliveryAssigneeTeamId: v.deliveryAssigneeTeamId || null,
+          installmentIds: v.installmentIds?.length ? v.installmentIds : undefined,
+          paymentSplits: v.paymentSplits?.length ? v.paymentSplits : undefined,
+          referredByUserId: v.isReferred && v.referredByUserId ? v.referredByUserId : null,
+          externalReferrerName: v.isReferred && !v.referredByUserId ? v.externalReferrerName || null : null,
+          externalReferrerPhone: v.isReferred && !v.referredByUserId ? v.externalReferrerPhone || null : null,
+          referralCommissionType: v.isReferred ? v.referralCommissionType : null,
+          referralCommissionRate: v.isReferred ? v.referralCommissionRate : null,
+          items: v.items.map((it) => ({
+            ...it,
+            serviceId: it.serviceId || null,
+            deliverableTaskId: it.deliverableTaskId || null,
+          })),
+        })
+      ).data,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: INVOICES_KEY });
+      qc.invalidateQueries({ queryKey: ["erp-engagements"] });
+      qc.invalidateQueries({ queryKey: ["erp-projects"] });
+      qc.invalidateQueries({ queryKey: ["erp-legal"] });
+      qc.invalidateQueries({ queryKey: ["erp-my-deliverables"] });
+      qc.invalidateQueries({ queryKey: ["erp-dashboard-summary"] });
+    },
+  });
+}
+
+export function useRecordReceipt() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ invoiceId, values }: { invoiceId: string; values: ReceiptFormValues }) =>
+      apiClient.post("/api/billing/receipts", {
+        invoiceId,
+        splits: values.splits.map((s) => ({
+          ...s,
+          financialAccountId: s.financialAccountId || null,
+        })),
+      }),
+    onSuccess: (_d, vars) => {
+      qc.invalidateQueries({ queryKey: INVOICES_KEY });
+      qc.invalidateQueries({ queryKey: ["erp-invoice-detail", vars.invoiceId] });
+      qc.invalidateQueries({ queryKey: ["erp-accounts"] });
+      qc.invalidateQueries({ queryKey: ["erp-receipts"] });
+      qc.invalidateQueries({ queryKey: ["erp-engagements"] });
+      qc.invalidateQueries({ queryKey: ["erp-projects"] });
+      qc.invalidateQueries({ queryKey: ["erp-my-earnings"] });
+      qc.invalidateQueries({ queryKey: ["erp-dashboard-summary"] });
+    },
+  });
+}
+
+export function useCancelInvoice() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, reason }: { id: string; reason: string }) =>
+      apiClient.post(`/api/billing/invoices/${id}/cancel`, { reason }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: INVOICES_KEY }),
+  });
+}

@@ -1,0 +1,167 @@
+// ============================================================================
+// Group Control Plane: Central Auth, Companies, Dynamic Roles & SSO
+// Master MySQL Database Schema (saampark_group_db)
+// ============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("MASTER_DATABASE_URL")
+}
+
+enum CompanyStatus {
+  PROVISIONING
+  ACTIVE
+  SUSPENDED
+  ARCHIVED
+}
+
+enum RoleScope {
+  GLOBAL
+  COMPANY_SPECIFIC
+}
+
+model Company {
+  id                  String        @id @default(uuid())
+  code                String        @unique
+  name                String
+  legalName           String
+  slug                String        @unique
+  primaryDomain       String        @unique
+  allowedDomainsJson  Json?
+  logoUrl             String?
+  accentColorHex      String        @default("#2563eb")
+  themePaletteJson    Json?
+
+  // Isolated Tenant Database Connection Metadata
+  dbHost              String        @default("127.0.0.1")
+  dbPort              Int           @default(3306)
+  dbName              String        @unique
+  dbUser              String
+  dbPasswordEncrypted String        @db.Text
+
+  // Active sidebar modules enabled for this tenant
+  enabledModulesJson  Json
+  status              CompanyStatus @default(ACTIVE)
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+
+  scopedRoles         Role[]
+  userAssignments     UserCompanyRole[]
+  ssoCodes            SsoAuthCode[]
+}
+
+model User {
+  id             String    @id @default(uuid())
+  globalUserCode String    @unique
+  fullName       String
+  email          String    @unique
+  phone          String?   @unique
+  passwordHash   String
+  avatarUrl      String?
+  isSuperAdmin   Boolean   @default(false)
+  isActive       Boolean   @default(true)
+  lastLoginAt    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  companyRoles     UserCompanyRole[]
+  assignedByOthers UserCompanyRole[] @relation("RoleAssigner")
+  ssoCodes         SsoAuthCode[]
+  auditLogs        GroupAuditLog[]
+}
+
+// Supports thousands of dynamic roles (Global or Company-Specific)
+model Role {
+  id          String    @id @default(uuid())
+  name        String
+  slug        String
+  scope       RoleScope @default(GLOBAL)
+  scopeKey    String    @default("GLOBAL") // "GLOBAL" or company.id (enforces true MySQL uniqueness)
+  companyId   String?
+  description String?
+  isSystem    Boolean   @default(false)
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  company         Company?          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  userAssignments UserCompanyRole[]
+  ssoCodes        SsoAuthCode[]
+
+  @@unique([scopeKey, slug])
+  @@index([companyId])
+}
+
+model UserCompanyRole {
+  id           String   @id @default(uuid())
+  userId       String
+  companyId    String
+  roleId       String
+  isDefault    Boolean  @default(false)
+  assignedById String?
+  assignedAt   DateTime @default(now())
+
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  company      Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  role         Role     @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  assignedBy   User?    @relation("RoleAssigner", fields: [assignedById], references: [id], onDelete: SetNull)
+
+  @@unique([userId, companyId, roleId])
+  @@index([userId, companyId])
+}
+
+// Short-lived (30s) single-use code for cross-domain SSO login handoff
+model SsoAuthCode {
+  id           String    @id @default(uuid())
+  codeHash     String    @unique
+  userId       String
+  companyId    String
+  roleId       String
+  targetDomain String
+  expiresAt    DateTime
+  usedAt       DateTime?
+  ipAddress    String?
+  userAgent    String?
+  createdAt    DateTime  @default(now())
+
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  company      Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  role         Role      @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+}
+
+model GroupSmtpConfig {
+  id                String   @id @default(uuid())
+  purpose           String   @unique @default("DEFAULT") // DEFAULT, OTP_AUTH, ONBOARDING, ALERTS
+  host              String
+  port              Int      @default(587)
+  secure            Boolean  @default(false)
+  username          String
+  passwordEncrypted String   @db.Text
+  fromName          String   @default("Saampark Group")
+  fromEmail         String
+  replyToEmail      String?
+  isActive          Boolean  @default(true)
+  updatedAt         DateTime @updatedAt
+}
+
+model GroupAuditLog {
+  id          String   @id @default(uuid())
+  userId      String?
+  action      String
+  entityType  String
+  entityId    String?
+  description String
+  metaJson    Json?
+  ipAddress   String?
+  createdAt   DateTime @default(now())
+
+  user        User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+}

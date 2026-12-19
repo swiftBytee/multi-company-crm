@@ -1,0 +1,6 @@
+# Core End-to-End Runtime Workflows
+
+1. **SSO Login:** `POST :5001/api/auth/login` -> popup choice -> `POST :5001/api/auth/select-context` -> browser redirect to `http://<tenant-domain>/auth/callback?code=XYZ` -> frontend calls `POST :5002/api/auth/callback { code }` -> tenant JWT cookie set.
+2. **Sales -> Project -> Commission -> Full Payment:** Lead (`NEW` -> ... -> `PROPOSAL_SENT`) -> Email Proposal Accept (or Admin `request-won-otp` + `stage` `WON`) -> Convert to Client -> Engagement/Project + Commission Allocation (Grand Total %) -> Invoices (GST/Non-GST + Referral) -> Receipts (`balanceDue == 0`) -> Project & Referral earnings flip to `ELIGIBLE` -> Super Admin payout.
+3. **Attendance & Field Sales:** Office staff punch `POST /api/hr/attendance/punch` (multipart selfie + lat/lng vs 5m geofence); Sales start `POST /api/field-tracking/sessions/start`, batch pings to `/pings`, check-in/out visits, end session to compute total km & allowance.
+4. **Client Legal Service:** Create `LegalComplianceRecord` (`clientId` required) -> `ReminderTracker` automatically tracks sent counts to both Client & assigned staff -> `/renew` records `govtFeePaid` vs `serviceFeeCharged` and rolls expiry forward.
