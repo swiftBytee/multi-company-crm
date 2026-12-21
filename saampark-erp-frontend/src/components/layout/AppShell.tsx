@@ -1,25 +1,100 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
+import { ShieldAlert } from "lucide-react";
+import { apiClient } from "@/common/utility/apiClient";
 import { Sidebar } from "./Sidebar";
 import { Topbar } from "./Topbar";
 import { useIsMobile } from "@/common/hooks/useIsMobile";
 import { useUIStore } from "@/store/useUIStore";
-import { useTenantStore } from "@/store/useTenantStore";
+import { useTenantStore, type RolePermissionItem, type TenantUser } from "@/store/useTenantStore";
+import { PageShellSkeleton } from "@/common/components/Skeleton";
 import { Button } from "@/common/components/ui/button";
+
+const ROUTE_MODULE_MAP: Array<{ prefix: string; moduleCode: string }> = [
+  { prefix: "/leads", moduleCode: "LEADS" },
+  { prefix: "/clients", moduleCode: "CLIENTS" },
+  { prefix: "/whatsapp", moduleCode: "WHATSAPP" },
+  { prefix: "/quotations", moduleCode: "QUOTATIONS" },
+  { prefix: "/invoices", moduleCode: "INVOICES" },
+  { prefix: "/accounts", moduleCode: "ACCOUNTS" },
+  { prefix: "/recurring-expenses", moduleCode: "RECURRING_EXPENSES" },
+  { prefix: "/services", moduleCode: "SERVICES" },
+  { prefix: "/engagements", moduleCode: "SUBSCRIPTIONS" },
+  { prefix: "/projects", moduleCode: "PROJECTS" },
+  { prefix: "/tasks", moduleCode: "TASKS" },
+  { prefix: "/tickets", moduleCode: "SUPPORT" },
+  { prefix: "/legal-services", moduleCode: "LEGAL_SERVICES" },
+  { prefix: "/partners", moduleCode: "PARTNERS" },
+  { prefix: "/hr", moduleCode: "HR" },
+  { prefix: "/attendance", moduleCode: "ATTENDANCE" },
+  { prefix: "/field-tracking", moduleCode: "FIELD_TRACKING" },
+  { prefix: "/payroll", moduleCode: "PAYROLL" },
+  { prefix: "/hrm-lifecycle", moduleCode: "HRM_LIFECYCLE" },
+  { prefix: "/documents", moduleCode: "ID_CARDS" },
+  { prefix: "/reminders", moduleCode: "REMINDERS" },
+  { prefix: "/approvals", moduleCode: "APPROVALS" },
+  { prefix: "/reports", moduleCode: "REPORTS" },
+  { prefix: "/branches", moduleCode: "SETTINGS" },
+  { prefix: "/rbac", moduleCode: "USERS" },
+  { prefix: "/settings", moduleCode: "SETTINGS" },
+  { prefix: "/collab", moduleCode: "COLLABORATION" },
+];
+
+function RouteFreshWrapper({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  const routeKey = pathname;
+  const reloadTick = useUIStore((s) => s.reloadTick);
+  const canViewModule = useTenantStore((s) => s.canViewModule);
+  const qc = useQueryClient();
+
+  const [visitSeq, setVisitSeq] = React.useState(0);
+  const lastRouteRef = React.useRef<string>(routeKey);
+
+  React.useEffect(() => {
+    if (lastRouteRef.current !== routeKey) {
+      lastRouteRef.current = routeKey;
+      setVisitSeq((v) => v + 1);
+      qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "topbar-branches" });
+    }
+  }, [routeKey, qc]);
+
+  const matchedRule = ROUTE_MODULE_MAP.find((r) => pathname === r.prefix || pathname.startsWith(r.prefix + "/"));
+  if (matchedRule && !canViewModule(matchedRule.moduleCode)) {
+    return (
+      <div className="card-3d max-w-lg mx-auto my-12 p-6 text-center space-y-3">
+        <ShieldAlert size={36} className="text-rose-600 mx-auto" />
+        <h2 className="text-base font-extrabold text-foreground">Access Restricted</h2>
+        <p className="text-xs text-muted-foreground">
+          Your role preset or custom access policy does not permit viewing <strong>{matchedRule.moduleCode.replaceAll("_", " ")}</strong>.
+        </p>
+        <Link href="/dashboard" className="inline-block"><Button size="sm">Return to Dashboard</Button></Link>
+      </div>
+    );
+  }
+
+  return <div key={`${routeKey}::${visitSeq}::${reloadTick}`}>{children}</div>;
+}
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const isMobile = useIsMobile();
   const isSidebarCollapsed = useUIStore((s) => s.isSidebarCollapsed);
-  const { token, user, hydrated } = useTenantStore();
+  const { token, user, hydrated, syncLiveProfile } = useTenantStore();
+  const syncedMeRef = React.useRef(false);
 
-  if (!hydrated) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
-        <span className="h-5 w-5 rounded-full border-2 border-primary/25 border-t-primary animate-spin" />
-      </div>
-    );
-  }
+  React.useEffect(() => {
+    if (!hydrated || !token || syncedMeRef.current) return;
+    syncedMeRef.current = true;
+    apiClient
+      .get<{ user?: Partial<TenantUser>; permissions?: RolePermissionItem[] }>("/api/auth/me")
+      .then((res) => { if (res.data) syncLiveProfile({ user: res.data.user, permissions: res.data.permissions }); })
+      .catch(() => { /* 401 handled in apiClient */ });
+  }, [hydrated, token, syncLiveProfile]);
+
+  if (!hydrated) return <div className="min-h-screen bg-background p-6 max-w-[1600px] mx-auto"><PageShellSkeleton /></div>;
 
   if (!token || !user) {
     const loginUrl = process.env.NEXT_PUBLIC_GROUP_LOGIN_URL || "http://localhost:3000/login";
@@ -27,12 +102,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <div className="min-h-screen flex items-center justify-center p-4 bg-background">
         <div className="card-3d max-w-md w-full p-6 text-center space-y-3">
           <h1 className="text-base font-extrabold text-foreground">Session Required</h1>
-          <p className="text-xs text-muted-foreground">
-            Sign in through the Saampark Group portal to establish your secure single sign-on session for this company.
-          </p>
-          <a href={loginUrl} className="inline-block">
-            <Button>Go to Saampark Group Login</Button>
-          </a>
+          <p className="text-xs text-muted-foreground">Sign in through the Saampark Group portal to establish your secure single sign-on session for this company.</p>
+          <a href={loginUrl} className="inline-block"><Button>Go to Saampark Group Login</Button></a>
         </div>
       </div>
     );
@@ -40,22 +111,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="min-h-screen bg-background relative overflow-x-hidden">
-      {/* Soft colorful pastel ambient backdrop glows */}
       <div className="fixed inset-0 pointer-events-none z-0 overflow-hidden">
         <div className="absolute -top-40 left-[12%] w-[480px] h-[480px] rounded-full bg-blue-400/10 blur-[130px]" />
         <div className="absolute top-[30%] -right-32 w-[440px] h-[440px] rounded-full bg-indigo-400/10 blur-[130px]" />
         <div className="absolute -bottom-32 left-[35%] w-[420px] h-[420px] rounded-full bg-emerald-400/8 blur-[130px]" />
       </div>
-
       <Sidebar />
       <Topbar />
-
-      <main
-        style={{ paddingLeft: isMobile ? 0 : isSidebarCollapsed ? 64 : 256 }}
-        className="relative z-10 pt-16 min-h-screen transition-[padding-left] duration-200"
-      >
+      <main style={{ paddingLeft: isMobile ? 0 : isSidebarCollapsed ? 64 : 256 }} className="relative z-10 pt-16 min-h-screen transition-[padding-left] duration-200">
         <div className="p-3.5 sm:p-5 lg:p-6 max-w-[1800px] mx-auto w-full min-w-0">
-          {children}
+          <React.Suspense fallback={<PageShellSkeleton />}><RouteFreshWrapper>{children}</RouteFreshWrapper></React.Suspense>
         </div>
       </main>
     </div>

@@ -7,6 +7,10 @@ export const clientSchema = z.object({
   clientGroup: z.string().optional(),
   companyName: z.string().min(2, "Client / Company name is required"),
   primaryContact: z.string().min(1, "Primary contact is required"),
+  designation: z.string().optional(),
+  proprietorName: z.string().optional(),
+  dateOfBirth: z.string().optional(),
+  hasPrivateLeadsAccess: z.boolean(),
   phone: z.string().min(6, "Valid phone number is required"),
   whatsappPhone: z.string().optional(),
   email: z.string().email("Valid email").optional().or(z.literal("")),
@@ -37,6 +41,10 @@ export interface ClientRecord {
   clientGroup: string | null;
   companyName: string;
   primaryContact: string;
+  designation?: string | null;
+  proprietorName?: string | null;
+  dateOfBirth?: string | null;
+  hasPrivateLeadsAccess?: boolean;
   phone: string;
   whatsappPhone: string | null;
   email: string | null;

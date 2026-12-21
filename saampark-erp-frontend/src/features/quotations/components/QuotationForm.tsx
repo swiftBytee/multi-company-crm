@@ -20,18 +20,43 @@ import { useKeyboardShortcuts } from "@/common/hooks/useKeyboardShortcuts";
 import { useTenantStore } from "@/store/useTenantStore";
 import { quotationSchema, type QuotationFormValues } from "../schemas/quotation.schema";
 import { emptyQuotationItem, makeQuotationDefaults } from "../constants/quotationFormDefaults";
-import { useCreateQuotation } from "../hooks/useQuotations";
+import { useCreateQuotation, useQuotationById, useUpdateQuotation } from "../hooks/useQuotations";
 import { QuotationItemRow, type ServiceLookupItem } from "./QuotationItemRow";
 
-export function QuotationForm({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+export function QuotationForm({ visible, editId, fromInvoiceId, onClose }: { visible: boolean; editId?: string | null; fromInvoiceId?: string | null; onClose: () => void }) {
   const formRef = React.useRef<HTMLFormElement>(null);
   const activeBranchId = useTenantStore((s) => s.activeBranchId);
+  const activeSubBranchId = useTenantStore((s) => s.activeSubBranchId);
   const createMut = useCreateQuotation();
+  const updateMut = useUpdateQuotation();
+  const { data: editDetail } = useQuotationById(visible && editId ? editId : null);
+  const { data: sourceInvoices = [] } = useQuery({
+    queryKey: ["erp-invoices-for-quote"],
+    enabled: visible && !editId,
+    queryFn: async () =>
+      (
+        await apiClient.get<
+          Array<{
+            id: string;
+            invoiceNo: string;
+            billingType: "GST" | "NON_GST";
+            branchId?: string;
+            subBranchId?: string | null;
+            billingProfileId?: string;
+            clientId?: string;
+            client?: { id: string; companyName: string } | null;
+            discountType?: "FLAT" | "PERCENTAGE";
+            discountValue?: number | string;
+            items: Array<{ serviceId?: string | null; description: string; quantity: number; unitRate: number | string; discountAmount?: number | string; gstRate: number | string }>;
+          }>
+        >("/api/billing/invoices")
+      ).data,
+  });
 
   const { data: branches = [] } = useQuery({
     queryKey: ["topbar-branches"],
     enabled: visible,
-    queryFn: async () => (await apiClient.get<Array<{ id: string; name: string; branchCode: string }>>("/api/org/branches")).data,
+    queryFn: async () => (await apiClient.get<Array<{ id: string; name: string; branchCode: string; subBranches?: Array<{ id: string; name: string; subBranchCode: string }> }>>("/api/org/branches")).data,
   });
   const { data: profiles = [] } = useQuery({
     queryKey: ["settings-billing"],
@@ -61,13 +86,111 @@ export function QuotationForm({ visible, onClose }: { visible: boolean; onClose:
 
   const { fields, append, remove } = useFieldArray({ control, name: "items" });
 
+  const applySourceInvoice = React.useCallback(
+    (invId: string) => {
+      const inv = sourceInvoices.find((i) => i.id === invId);
+      if (!inv) {
+        setValue("invoiceId", "");
+        return;
+      }
+      const fallbackSrvId = services[0]?.id || "";
+      reset({
+        ...makeQuotationDefaults(inv.branchId || activeBranchId || branches[0]?.id || ""),
+        docType: "QUOTATION",
+        billingType: inv.billingType,
+        subBranchId: inv.subBranchId || "",
+        billingProfileId: inv.billingProfileId || profiles[0]?.id || "",
+        clientId: inv.client?.id || inv.clientId || "",
+        leadId: "",
+        invoiceId: inv.id,
+        discountType: inv.discountType === "PERCENTAGE" ? "PERCENTAGE" : "FLAT",
+        discountValue: Number(inv.discountValue || 0),
+        termsNotes: `Issued against Invoice ${inv.invoiceNo}`,
+        items:
+          inv.items.length > 0 && fallbackSrvId
+            ? inv.items.map((it) => ({
+                serviceId: it.serviceId || fallbackSrvId,
+                planId: "",
+                description: it.description,
+                billingCycle: "ONE_TIME",
+                durationCycles: Math.max(1, Number(it.quantity || 1)),
+                advanceCycles: 0,
+                unitPrice: Number(it.unitRate || 0),
+                setupFee: 0,
+                discountAmount: Number(it.discountAmount || 0),
+                gstRate: inv.billingType === "NON_GST" ? 0 : Number(it.gstRate || 18),
+              }))
+            : [{ ...emptyQuotationItem }],
+      });
+    },
+    [sourceInvoices, services, activeBranchId, branches, profiles, reset, setValue]
+  );
+
   React.useEffect(() => {
     if (!visible) return;
-    reset({
-      ...makeQuotationDefaults(activeBranchId || branches[0]?.id || ""),
-      billingProfileId: profiles[0]?.id || "",
-    });
-  }, [visible, activeBranchId, branches, profiles, reset]);
+    if (editId && editDetail) {
+      const raw = editDetail as unknown as {
+        branchId?: string;
+        subBranchId?: string | null;
+        billingProfileId?: string | null;
+        clientId?: string | null;
+        leadId?: string | null;
+        discountType?: "FLAT" | "PERCENTAGE";
+        discountValue?: number | string;
+        termsNotes?: string | null;
+        items: Array<{
+          serviceId: string;
+          planId?: string | null;
+          description: string;
+          billingCycle?: "ONE_TIME" | "MONTHLY" | "QUARTERLY" | "HALF_YEARLY" | "YEARLY";
+          durationCycles: number;
+          advanceCycles?: number;
+          unitPrice: number | string;
+          setupFee?: number | string;
+          discountAmount?: number | string;
+          gstRate?: number | string;
+        }>;
+      };
+      reset({
+        docType: editDetail.docType,
+        billingType: editDetail.billingType,
+        branchId: raw.branchId || activeBranchId || branches[0]?.id || "",
+        subBranchId: raw.subBranchId || "",
+        billingProfileId: raw.billingProfileId || profiles[0]?.id || "",
+        clientId: raw.clientId || editDetail.client?.id || "",
+        leadId: raw.leadId || editDetail.lead?.id || "",
+        invoiceId: "",
+        validUntil: String(editDetail.validUntil).slice(0, 10),
+        discountType: raw.discountType === "PERCENTAGE" ? "PERCENTAGE" : "FLAT",
+        discountValue: Number(raw.discountValue || 0),
+        termsNotes: raw.termsNotes || "",
+        items: (raw.items ?? []).map((it) => ({
+          serviceId: it.serviceId,
+          planId: it.planId || "",
+          description: it.description,
+          billingCycle: it.billingCycle || "ONE_TIME",
+          durationCycles: Math.max(1, Number(it.durationCycles || 1)),
+          advanceCycles: Number(it.advanceCycles || 0),
+          unitPrice: Number(it.unitPrice || 0),
+          setupFee: Number(it.setupFee || 0),
+          discountAmount: Number(it.discountAmount || 0),
+          gstRate: Number(it.gstRate ?? (editDetail.billingType === "NON_GST" ? 0 : 18)),
+        })),
+      });
+      return;
+    }
+    if (fromInvoiceId && sourceInvoices.length > 0 && services.length > 0) {
+      applySourceInvoice(fromInvoiceId);
+      return;
+    }
+    if (!editId) {
+      reset({
+        ...makeQuotationDefaults(activeBranchId || branches[0]?.id || ""),
+        subBranchId: activeSubBranchId || "",
+        billingProfileId: profiles[0]?.id || "",
+      });
+    }
+  }, [visible, editId, editDetail, fromInvoiceId, sourceInvoices, services, activeBranchId, activeSubBranchId, branches, profiles, reset, applySourceInvoice]);
 
   useKeyboardShortcuts(
     { [SHORTCUTS.SAVE]: () => formRef.current?.requestSubmit(), [SHORTCUTS.EXIT]: onClose },
@@ -104,12 +227,19 @@ export function QuotationForm({ visible, onClose }: { visible: boolean; onClose:
 
   const onSubmit = async (values: QuotationFormValues) => {
     try {
-      const created = await createMut.mutateAsync(values);
-      toast.success(
-        created.status === "PENDING_APPROVAL"
-          ? `${created.quotationNo} created & queued for Super Admin discount approval`
-          : `${created.quotationNo} created`
-      );
+      if (editId) {
+        await updateMut.mutateAsync({ id: editId, values });
+        toast.success("Quotation revised & updated");
+      } else {
+        const created = await createMut.mutateAsync(values);
+        toast.success(
+          values.invoiceId
+            ? `${created.quotationNo} created & back-linked to invoice!`
+            : created.status === "PENDING_APPROVAL"
+              ? `${created.quotationNo} created & queued for Super Admin discount approval`
+              : `${created.quotationNo} created`
+        );
+      }
       onClose();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to save quotation");
@@ -120,7 +250,7 @@ export function QuotationForm({ visible, onClose }: { visible: boolean; onClose:
     <AppPopup
       visible={visible}
       onClose={onClose}
-      title="Create Quotation / Estimate"
+      title={editId ? `Edit / Revise ${editDetail?.quotationNo || "Quotation"}` : "Create Quotation / Estimate"}
       subtitle="Supports GST & Non-GST quotes, dynamic service plan auto-fill, QR verification & email acceptance links."
       size="full"
       footer={
@@ -129,7 +259,7 @@ export function QuotationForm({ visible, onClose }: { visible: boolean; onClose:
             Subtotal: ₹{totals.sub.toFixed(2)} • Discount: ₹{totals.disc.toFixed(2)} • Tax: ₹{totals.tax.toFixed(2)} •{" "}
             <span className="text-primary">Grand Total: ₹{totals.grand.toFixed(2)}</span>
           </div>
-          <Button onClick={() => formRef.current?.requestSubmit()} isLoading={createMut.isPending}>
+          <Button onClick={() => formRef.current?.requestSubmit()} isLoading={createMut.isPending || updateMut.isPending}>
             Save Document
           </Button>
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
@@ -137,7 +267,7 @@ export function QuotationForm({ visible, onClose }: { visible: boolean; onClose:
       }
     >
       <form ref={formRef} onSubmit={handleSubmit(onSubmit)} className="relative space-y-4">
-        <LoadOverlay visible={createMut.isPending} />
+        <LoadOverlay visible={createMut.isPending || updateMut.isPending} />
 
         <SectionHeading title="Document Header" />
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -167,10 +297,15 @@ export function QuotationForm({ visible, onClose }: { visible: boolean; onClose:
           </div>
           <div>
             <Label required>Branch</Label>
+            <FormSearchableSelect name="branchId" control={control} options={branches.map((b) => ({ value: b.id, label: b.name, badge: b.branchCode }))} />
+          </div>
+          <div>
+            <Label>Sub-Branch (Optional)</Label>
             <FormSearchableSelect
-              name="branchId"
+              name="subBranchId"
               control={control}
-              options={branches.map((b) => ({ value: b.id, label: b.name, badge: b.branchCode }))}
+              options={(branches.find((b) => b.id === watch("branchId"))?.subBranches ?? []).map((sb) => ({ value: sb.id, label: sb.name, badge: sb.subBranchCode }))}
+              placeholder="Entire branch..."
             />
           </div>
           <div>
@@ -182,6 +317,24 @@ export function QuotationForm({ visible, onClose }: { visible: boolean; onClose:
               placeholder="Select studio profile..."
             />
           </div>
+          {!editId && (
+            <div className="sm:col-span-2">
+              <Label>Issue Against Existing Invoice (Optional — Reverse Back-Link)</Label>
+              <FormSearchableSelect
+                name="invoiceId"
+                control={control}
+                options={sourceInvoices.map((inv) => ({
+                  value: inv.id,
+                  label: `${inv.invoiceNo} — ${inv.client?.companyName || "Client"}`,
+                  badge: inv.billingType,
+                }))}
+                onOptionSelect={(opt) => {
+                  if (opt?.value) applySourceInvoice(opt.value);
+                }}
+                placeholder="Optional: pick an existing invoice to pre-fill & tag..."
+              />
+            </div>
+          )}
           <div>
             <Label>Client (Existing)</Label>
             <FormSearchableSelect

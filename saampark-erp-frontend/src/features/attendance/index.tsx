@@ -2,14 +2,18 @@
 
 import * as React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Camera, CheckCircle2, Crosshair, MapPin, Upload } from "lucide-react";
+import { Camera, Check, CheckCircle2, Clock, Crosshair, MapPin, Upload, X } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient } from "@/common/utility/apiClient";
 import { StatusBadge } from "@/common/components/StatusBadge";
 import { Badge } from "@/common/components/ui/badge";
 import { Button } from "@/common/components/ui/button";
 import { Label } from "@/common/components/ui/label";
+import { AppPopup } from "@/common/components/AppPopup";
 import { SearchableSelect } from "@/common/components/SearchableSelect";
+import { Input } from "@/common/components/ui/input";
+import { Textarea } from "@/common/components/ui/textarea";
+import { useTenantStore } from "@/store/useTenantStore";
 
 interface DailyRow {
   id: string;
@@ -31,6 +35,32 @@ export function AttendanceIndex() {
   const [coords, setCoords] = React.useState<{ lat: number; lng: number; acc: number } | null>(null);
   const [punchType, setPunchType] = React.useState("CHECK_IN");
   const [workContext, setWorkContext] = React.useState("OFFICE");
+
+  const { user, activeRole } = useTenantStore();
+  const isAdmin = Boolean(user?.isSuperAdmin) || ["super-admin", "admin", "hr-manager"].includes(activeRole?.slug || "");
+  const [regOpen, setRegOpen] = React.useState(false);
+  const [regDate, setRegDate] = React.useState(new Date().toISOString().slice(0, 10));
+  const [regIn, setRegIn] = React.useState("09:30");
+  const [regOut, setRegOut] = React.useState("18:30");
+  const [regReason, setRegReason] = React.useState("");
+
+  const { data: regularizations = [] } = useQuery({
+    queryKey: ["hr-regularizations"],
+    queryFn: async () =>
+      (await apiClient.get<Array<{ id: string; attendanceDate: string; requestedInTime: string | null; requestedOutTime: string | null; reason: string; status: string; employee: { user: { fullName: string } } }>>("/api/hr/attendance/regularizations")).data,
+  });
+
+  const submitRegMut = useMutation({
+    mutationFn: async () => apiClient.post("/api/hr/attendance/regularize", { attendanceDate: regDate, requestedInTime: regIn, requestedOutTime: regOut, reason: regReason }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["hr-regularizations"] }); toast.success("Regularization request submitted"); setRegOpen(false); setRegReason(""); },
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Failed"),
+  });
+
+  const reviewRegMut = useMutation({
+    mutationFn: async ({ id, status }: { id: string; status: "APPROVED" | "REJECTED" }) => apiClient.post(`/api/hr/attendance/regularize/${id}/review`, { status }),
+    onSuccess: (_d, vars) => { qc.invalidateQueries({ queryKey: ["hr-regularizations"] }); qc.invalidateQueries({ queryKey: ["hr-attendance-daily"] }); toast.success(`Regularization ${vars.status.toLowerCase()}`); },
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Failed"),
+  });
 
   const { data: daily = [], isLoading } = useQuery({
     queryKey: ["hr-attendance-daily"],
@@ -186,9 +216,14 @@ export function AttendanceIndex() {
         </div>
 
         <div className="card-3d lg:col-span-2 overflow-x-auto">
-          <div className="px-4 py-3 border-b border-border flex items-center justify-between">
+          <div className="px-4 py-3 border-b border-border flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-extrabold">Daily Attendance Register</h2>
-            <Badge tone="blue">{daily.length} Records</Badge>
+            <div className="flex items-center gap-2">
+              <Badge tone="blue">{daily.length} Records</Badge>
+              <Button size="sm" variant="secondary" onClick={() => setRegOpen(true)}>
+                <Clock size={12} /> Request Regularization
+              </Button>
+            </div>
           </div>
           <table className="w-full text-xs">
             <thead className="bg-muted border-b border-border"><tr><th className="p-2.5 text-left">Employee</th><th className="p-2.5 text-left">Date</th><th className="p-2.5 text-left">First In</th><th className="p-2.5 text-left">Last Out</th><th className="p-2.5 text-center">Status</th></tr></thead>
@@ -206,6 +241,52 @@ export function AttendanceIndex() {
           </table>
         </div>
       </div>
+
+      {/* Attendance Regularization Queue (#14) */}
+      <div className="card-3d overflow-x-auto">
+        <div className="px-4 py-3 border-b border-border flex items-center justify-between">
+          <h2 className="text-sm font-extrabold">Attendance Regularization Requests ({regularizations.length})</h2>
+          <Badge tone="amber">{regularizations.filter((r) => r.status === "PENDING").length} Pending</Badge>
+        </div>
+        <table className="w-full text-xs">
+          <thead className="bg-muted border-b border-border">
+            <tr><th className="p-2.5 text-left">Employee</th><th className="p-2.5 text-left">Date &amp; Times</th><th className="p-2.5 text-left">Reason</th><th className="p-2.5 text-center">Status</th><th className="p-2.5 text-right">Review</th></tr>
+          </thead>
+          <tbody className="divide-y divide-border/70">
+            {regularizations.length === 0 ? (
+              <tr><td colSpan={5} className="p-6 text-center text-muted-foreground">No regularization requests submitted.</td></tr>
+            ) : (
+              regularizations.map((r) => (
+                <tr key={r.id}>
+                  <td className="p-2.5 font-bold">{r.employee.user.fullName}</td>
+                  <td className="p-2.5 font-mono">{String(r.attendanceDate).slice(0, 10)} ({r.requestedInTime ? new Date(r.requestedInTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—"} → {r.requestedOutTime ? new Date(r.requestedOutTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—"})</td>
+                  <td className="p-2.5 text-muted-foreground">{r.reason}</td>
+                  <td className="p-2.5 text-center"><StatusBadge status={r.status} /></td>
+                  <td className="p-2.5 text-right">
+                    {isAdmin && r.status === "PENDING" && (
+                      <div className="inline-flex gap-1">
+                        <Button size="sm" variant="success" onClick={() => reviewRegMut.mutate({ id: r.id, status: "APPROVED" })}><Check size={12} /> Approve</Button>
+                        <Button size="sm" variant="danger" onClick={() => reviewRegMut.mutate({ id: r.id, status: "REJECTED" })}><X size={12} /></Button>
+                      </div>
+                    )}
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      <AppPopup visible={regOpen} onClose={() => setRegOpen(false)} title="Request Attendance Regularization" subtitle="Use when a punch was missed or GPS drifted outside office radius." size="sm" footer={<><Button size="sm" onClick={() => submitRegMut.mutate()} isLoading={submitRegMut.isPending} disabled={regReason.trim().length < 3}>Submit Request</Button><Button size="sm" variant="secondary" onClick={() => setRegOpen(false)}>Cancel</Button></>}>
+        <div className="space-y-3">
+          <div><Label required>Attendance Date</Label><Input type="date" value={regDate} onChange={(e) => setRegDate(e.target.value)} /></div>
+          <div className="grid grid-cols-2 gap-2">
+            <div><Label>In Time</Label><Input type="time" value={regIn} onChange={(e) => setRegIn(e.target.value)} /></div>
+            <div><Label>Out Time</Label><Input type="time" value={regOut} onChange={(e) => setRegOut(e.target.value)} /></div>
+          </div>
+          <div><Label required>Reason</Label><Textarea value={regReason} onChange={(e) => setRegReason(e.target.value)} placeholder="GPS drift / client site meeting / forgot biometric punch..." /></div>
+        </div>
+      </AppPopup>
     </div>
   );
 }

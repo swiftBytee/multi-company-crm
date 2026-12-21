@@ -71,17 +71,35 @@ router.post("/requests/:id/decision", requireSuperAdmin, validateBody(z.object({
       },
     });
   } else if (existing.entityType === "Invoice" && existing.actionCode === "INVOICE_CANCEL" && req.body.decision === "APPROVED") {
-    await req.tenantDb.invoice.update({ where: { id: existing.entityId }, data: { status: "CANCELLED", referralCommissionStatus: "CANCELLED" } });
-    await req.tenantDb.userEarningLedger.updateMany({ where: { invoiceId: existing.entityId }, data: { status: "CANCELLED" } });
+    const inv = await req.tenantDb.invoice.update({
+      where: { id: existing.entityId },
+      data: { status: "CANCELLED", referralCommissionStatus: "CANCELLED" },
+    });
+    await req.tenantDb.userEarningLedger.updateMany({ where: { invoiceId: inv.id }, data: { status: "CANCELLED" } });
+    await req.tenantDb.publicQrDocument.updateMany({
+      where: { verifyToken: inv.publicVerifyToken },
+      data: { isValid: false, statusLabel: "CANCELLED" },
+    });
+    await req.tenantDb.paymentInstallment.updateMany({
+      where: { invoiceId: inv.id, status: { not: "PAID" } },
+      data: { invoiceId: null },
+    });
   } else if (existing.entityType === "PayrollRun") {
     await req.tenantDb.payrollRun.update({
       where: { id: existing.entityId },
       data: { status: req.body.decision === "APPROVED" ? "APPROVED" : "DRAFT" },
     });
+  } else if (existing.entityType === "EmployeeAdvanceLoan") {
+    await req.tenantDb.employeeAdvanceLoan.update({
+      where: { id: existing.entityId },
+      data: { status: req.body.decision === "APPROVED" ? "ACTIVE" : "REJECTED" },
+    });
   } else if (existing.entityType === "Lead" && existing.actionCode === "LEAD_UNLOCK" && req.body.decision === "APPROVED") {
+    const todayStart = new Date();
+    todayStart.setUTCHours(0, 0, 0, 0);
     await req.tenantDb.lead.update({
       where: { id: existing.entityId },
-      data: { isLocked: false, lockedReason: null, unlockedById: req.user!.sub, unlockedAt: new Date() },
+      data: { isLocked: false, lockedReason: null, unlockedById: req.user!.sub, unlockedAt: new Date(), reminderDate: todayStart },
     });
   }
 

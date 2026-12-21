@@ -2,14 +2,25 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/common/utility/apiClient";
+import type { DomainServerMeta } from "@/features/projects/hooks/useProjects";
+
+export interface DeliverableProofFile {
+  url: string;
+  fileName: string;
+  mimeType: string;
+  mediaType: "image" | "audio" | "video" | "file";
+  sizeBytes?: number;
+}
 
 export interface DeliverableLogItem {
   id: string;
   quantityAdded: number;
   proofUrl: string | null;
+  proofAttachmentsJson?: DeliverableProofFile[] | null;
   timeSpentMinutes: number | null;
   remarks: string | null;
   loggedAt: string;
+  completedByUserId?: string;
   completedBy?: { id: string; fullName: string; email?: string } | null;
 }
 
@@ -26,6 +37,7 @@ export interface CycleDeliverableItem {
   assignedTeamId: string | null;
   assignedToUser?: { id: string; fullName: string; email?: string } | null;
   assignedTeam?: { id: string; name: string } | null;
+  taskMaster?: { id: string; code: string; name: string } | null;
   logs?: DeliverableLogItem[];
 }
 
@@ -45,6 +57,17 @@ export interface ServiceCycleItem {
   deliverables: CycleDeliverableItem[];
 }
 
+export interface DeliverableConfigItem {
+  id: string;
+  taskMasterId: string | null;
+  title: string;
+  targetCount: number;
+  unitLabel: string;
+  frequency: string;
+  instructions: string | null;
+  taskMaster?: { id: string; code: string; name: string; defaultUnitLabel: string } | null;
+}
+
 export interface EngagementRecord {
   id: string;
   engagementCode: string;
@@ -59,10 +82,25 @@ export interface EngagementRecord {
   serviceEndDate: string;
   paymentClearTargetDate: string | null;
   status: string;
+  domainOrServerMeta?: DomainServerMeta | null;
   client: { id: string; clientCode?: string; companyName: string; primaryContact?: string; phone?: string; email?: string | null };
   branch?: { id: string; branchCode: string; name: string };
-  service: { id: string; code?: string; name: string };
-  plan?: { id: string; name: string } | null;
+  service: { id: string; code?: string; name: string; category?: { id: string; name: string; slug: string } | null };
+  plan?: {
+    id: string;
+    name: string;
+    billingCycle?: string;
+    defaultDurationCount?: number;
+    basePrice?: number | string;
+    deliverableTemplates?: Array<{
+      id: string;
+      targetCount: number;
+      unitLabel: string;
+      customTitle: string | null;
+      taskMaster: { id: string; code: string; name: string; defaultUnitLabel: string };
+    }>;
+  } | null;
+  deliverableConfigs?: DeliverableConfigItem[];
   installments: Array<{
     id: string;
     installmentNo: number;
@@ -91,6 +129,19 @@ export interface EngagementRecord {
     rateValue: number | string;
     user: { id: string; fullName: string; email?: string };
   }>;
+  earnings?: Array<{
+    id: string;
+    roleLabel: string;
+    grandTotalBasisAmount: number | string;
+    rateApplied: number | string;
+    earnedAmount: number | string;
+    status: string;
+    remarks: string | null;
+    createdAt: string;
+    user: { id: string; fullName: string; email?: string };
+  }>;
+  tasks?: Array<{ id: string; title: string; description?: string | null; priority: string; status: string; dueDate: string | null; assignedTo?: { id?: string; fullName: string; avatarUrl?: string | null } | null }>;
+  expenses?: Array<{ id: string; expenseCode: string; title: string; amount: number | string; expenseDate: string; paymentMode: string; approvalStatus: string; category?: { name: string } | null }>;
   serviceCycles: ServiceCycleItem[];
 }
 
@@ -110,10 +161,10 @@ export interface MyDeliverableRecord extends CycleDeliverableItem {
   };
 }
 
-export function useEngagements() {
+export function useEngagements(financialYear?: string) {
   return useQuery({
-    queryKey: ["erp-engagements"],
-    queryFn: async () => (await apiClient.get<EngagementRecord[]>("/api/engagements")).data,
+    queryKey: ["erp-engagements", financialYear],
+    queryFn: async () => (await apiClient.get<EngagementRecord[]>("/api/engagements", { financialYear: financialYear && financialYear !== "ALL" ? financialYear : undefined })).data,
   });
 }
 
@@ -164,19 +215,103 @@ export function useLogDeliverableProgress() {
       proofUrl,
       timeSpentMinutes,
       remarks,
+      proofFiles,
     }: {
       id: string;
       quantityAdded: number;
       proofUrl?: string;
       timeSpentMinutes?: number;
       remarks?: string;
-    }) =>
-      apiClient.post(`/api/engagements/deliverables/${id}/log`, {
-        quantityAdded,
-        proofUrl: proofUrl || undefined,
-        timeSpentMinutes: timeSpentMinutes && timeSpentMinutes > 0 ? timeSpentMinutes : undefined,
-        remarks: remarks || undefined,
-      }),
+      proofFiles?: File[];
+    }) => {
+      const fd = new FormData();
+      fd.append("quantityAdded", String(quantityAdded));
+      if (proofUrl) fd.append("proofUrl", proofUrl);
+      if (timeSpentMinutes && timeSpentMinutes > 0) fd.append("timeSpentMinutes", String(timeSpentMinutes));
+      if (remarks) fd.append("remarks", remarks);
+      for (const f of proofFiles ?? []) fd.append("proofFiles", f);
+      return apiClient.post(`/api/engagements/deliverables/${id}/log`, fd);
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["erp-engagements"] });
+      qc.invalidateQueries({ queryKey: ["erp-engagement-detail"] });
+      qc.invalidateQueries({ queryKey: ["erp-my-deliverables"] });
+    },
+  });
+}
+
+export function useDeleteDeliverableLog() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (logId: string) => apiClient.delete(`/api/engagements/deliverable-logs/${logId}`),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["erp-engagements"] });
+      qc.invalidateQueries({ queryKey: ["erp-engagement-detail"] });
+      qc.invalidateQueries({ queryKey: ["erp-my-deliverables"] });
+    },
+  });
+}
+
+export function useAddDeliverable() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      engagementId,
+      body,
+    }: {
+      engagementId: string;
+      body: {
+        cycleId?: string | null;
+        applyToScope: "SINGLE_CYCLE" | "ALL_UNVERIFIED_CYCLES";
+        taskMasterId?: string | null;
+        title: string;
+        targetCount: number;
+        unitLabel: string;
+        assignedToUserId?: string | null;
+        assignedTeamId?: string | null;
+        dueDate?: string | null;
+        instructions?: string | null;
+      };
+    }) => apiClient.post(`/api/engagements/${engagementId}/deliverables`, body),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["erp-engagements"] });
+      qc.invalidateQueries({ queryKey: ["erp-engagement-detail"] });
+      qc.invalidateQueries({ queryKey: ["erp-my-deliverables"] });
+    },
+  });
+}
+
+export function useUpdateDeliverable() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      id,
+      body,
+    }: {
+      id: string;
+      body: {
+        title?: string;
+        targetCount?: number;
+        unitLabel?: string;
+        status?: "PENDING" | "IN_PROGRESS" | "COMPLETED" | "SKIPPED";
+        dueDate?: string | null;
+        instructions?: string | null;
+        assignedToUserId?: string | null;
+        assignedTeamId?: string | null;
+      };
+    }) => apiClient.patch(`/api/engagements/deliverables/${id}`, body),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["erp-engagements"] });
+      qc.invalidateQueries({ queryKey: ["erp-engagement-detail"] });
+      qc.invalidateQueries({ queryKey: ["erp-my-deliverables"] });
+    },
+  });
+}
+
+export function useDeleteDeliverable() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => apiClient.delete(`/api/engagements/deliverables/${id}`),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["erp-engagements"] });
       qc.invalidateQueries({ queryKey: ["erp-engagement-detail"] });
@@ -241,6 +376,80 @@ export function useVerifyCycleCommission() {
   return useMutation({
     mutationFn: async ({ cycleId, remarks }: { cycleId: string; remarks?: string }) =>
       apiClient.post(`/api/engagements/cycles/${cycleId}/verify-commission`, { remarks }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["erp-engagements"] });
+      qc.invalidateQueries({ queryKey: ["erp-engagement-detail"] });
+      qc.invalidateQueries({ queryKey: ["erp-my-earnings"] });
+    },
+  });
+}
+
+export function useRescheduleEngagementStart() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, serviceStartDate, activateNow }: { id: string; serviceStartDate: string; activateNow?: boolean }) =>
+      apiClient.patch(`/api/engagements/${id}/start-date`, { serviceStartDate, activateNow }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["erp-engagements"] }); qc.invalidateQueries({ queryKey: ["erp-engagement-detail"] }); qc.invalidateQueries({ queryKey: ["erp-reminders"] }); },
+  });
+}
+
+export function useUpdateEngagementStatus() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, status }: { id: string; status: "PENDING_START" | "ACTIVE" | "PAUSED" | "COMPLETED" | "CANCELLED" }) =>
+      apiClient.patch(`/api/engagements/${id}/status`, { status }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["erp-engagements"] }); qc.invalidateQueries({ queryKey: ["erp-engagement-detail"] }); },
+  });
+}
+
+export function useUpdateDomainServerMeta() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, body }: { id: string; body: Partial<DomainServerMeta> }) =>
+      (await apiClient.patch<EngagementRecord>(`/api/engagements/${id}/domain-server-meta`, body)).data,
+    onSuccess: (_d, vars) => {
+      qc.invalidateQueries({ queryKey: ["erp-engagements"] });
+      qc.invalidateQueries({ queryKey: ["erp-engagement-detail", vars.id] });
+      qc.invalidateQueries({ queryKey: ["erp-reminders"] });
+      qc.invalidateQueries({ queryKey: ["erp-project-detail"] });
+    },
+  });
+}
+
+export function useRenewEngagement() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      id,
+      body,
+    }: {
+      id: string;
+      body: {
+        serviceStartDate?: string;
+        totalServiceCycles?: number;
+        unitCyclePrice?: number;
+        billingCycle?: "MONTHLY" | "QUARTERLY" | "HALF_YEARLY" | "YEARLY";
+        billingType?: "GST" | "NON_GST";
+      };
+    }) => (await apiClient.post<EngagementRecord>(`/api/engagements/${id}/renew`, body)).data,
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["erp-engagements"] }); qc.invalidateQueries({ queryKey: ["erp-reminders"] }); },
+  });
+}
+
+export function useCarryForwardDeliverable() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, reason }: { id: string; reason?: string }) =>
+      apiClient.post(`/api/engagements/deliverables/${id}/carry-forward`, { reason }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["erp-engagements"] }); qc.invalidateQueries({ queryKey: ["erp-engagement-detail"] }); qc.invalidateQueries({ queryKey: ["erp-my-deliverables"] }); },
+  });
+}
+
+export function useUnverifyCycleCommission() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ cycleId, reason }: { cycleId: string; reason?: string }) =>
+      apiClient.post(`/api/engagements/cycles/${cycleId}/unverify-commission`, { reason }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["erp-engagements"] });
       qc.invalidateQueries({ queryKey: ["erp-engagement-detail"] });

@@ -8,12 +8,17 @@ import { toast } from "sonner";
 import { apiClient } from "@/common/utility/apiClient";
 import { AppPopup } from "@/common/components/AppPopup";
 import { LoadOverlay } from "@/common/components/LoadOverlay";
+import { DuplicateWarningBanner } from "@/common/components/DuplicateWarningBanner";
 import { SectionHeading } from "@/common/components/SectionHeading";
 import { FormSearchableSelect } from "@/common/components/FormSearchableSelect";
 import { IndianAddressFields } from "@/common/components/IndianAddressFields";
+import { Time12HrInput } from "@/common/components/Time12HrInput";
+import { formatTime12Hr } from "@/common/utility/timeFormat";
 import { Button } from "@/common/components/ui/button";
 import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
+import { Loader2, Search } from "lucide-react";
+import { useGstinLookup } from "@/common/hooks/useGstinLookup";
 import { SHORTCUTS } from "@/common/constants/shortcuts";
 import type { OperationMode } from "@/common/constants/types";
 import { useKeyboardShortcuts } from "@/common/hooks/useKeyboardShortcuts";
@@ -35,7 +40,9 @@ export function LeadForm({
 }) {
   const formRef = React.useRef<HTMLFormElement>(null);
   const activeBranchId = useTenantStore((s) => s.activeBranchId);
+  const activeSubBranchId = useTenantStore((s) => s.activeSubBranchId);
   const createMut = useCreateLead();
+  const { lookup: lookupGstin, loading: gstLoading } = useGstinLookup();
   const updateMut = useUpdateLead();
 
   const isAdd = mode === "Add";
@@ -45,7 +52,7 @@ export function LeadForm({
   const { data: branches = [] } = useQuery({
     queryKey: ["topbar-branches"],
     enabled: visible,
-    queryFn: async () => (await apiClient.get<Array<{ id: string; name: string; branchCode: string }>>("/api/org/branches")).data,
+    queryFn: async () => (await apiClient.get<Array<{ id: string; name: string; branchCode: string; subBranches?: Array<{ id: string; name: string; subBranchCode: string }> }>>("/api/org/branches")).data,
   });
   const { data: users = [] } = useQuery({
     queryKey: ["rbac-users"],
@@ -68,16 +75,18 @@ export function LeadForm({
   React.useEffect(() => {
     if (!visible) return;
     if (isAdd || !record) {
-      reset({ ...leadFormDefaults, branchId: activeBranchId || branches[0]?.id || "" });
+      reset({ ...leadFormDefaults, branchId: activeBranchId || branches[0]?.id || "", subBranchId: activeSubBranchId || "" });
       return;
     }
     reset({
       branchId: record.branchId,
+      subBranchId: record.subBranchId ?? "",
       entityType: record.entityType,
       businessName: record.businessName,
       businessVertical: record.businessVertical ?? "",
       primaryContact: record.primaryContact,
       phone: record.phone,
+      secondaryPhone: record.secondaryPhone ?? "",
       whatsappPhone: record.whatsappPhone ?? "",
       email: record.email ?? "",
       gstin: record.gstin ?? "",
@@ -98,7 +107,7 @@ export function LeadForm({
       referredByUserId: record.referredByUserId ?? "",
       referrerName: record.referrerName ?? "",
       reminderDate: record.reminderDate ? String(record.reminderDate).slice(0, 10) : "",
-      reminderTime: record.reminderTime ?? "",
+      reminderTime: formatTime12Hr(record.reminderTime),
       reminderNotes: record.reminderNotes ?? "",
     });
   }, [visible, isAdd, record, activeBranchId, branches, reset]);
@@ -148,11 +157,22 @@ export function LeadForm({
       <form ref={formRef} onSubmit={handleSubmit(onSubmit)} className="relative space-y-4">
         <LoadOverlay visible={isSubmitting} />
 
+        {!isReadOnly && <DuplicateWarningBanner phone={watch("phone")} gstin={watch("gstin")} email={watch("email")} excludeId={record?.id} />}
         <SectionHeading title="Business & Contact Details" />
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div>
             <Label required>Branch</Label>
             <FormSearchableSelect name="branchId" control={control} options={branchOptions} isDisabled={isReadOnly} placeholder="Select branch..." />
+          </div>
+          <div>
+            <Label>Sub-Branch (Optional)</Label>
+            <FormSearchableSelect
+              name="subBranchId"
+              control={control}
+              isDisabled={isReadOnly}
+              options={(branches.find((b) => b.id === watch("branchId"))?.subBranches ?? []).map((sb) => ({ value: sb.id, label: sb.name, badge: sb.subBranchCode }))}
+              placeholder="Entire branch..."
+            />
           </div>
           <div className="sm:col-span-2">
             <Label required>Business / Prospect Name</Label>
@@ -170,6 +190,10 @@ export function LeadForm({
           <div>
             <Label required>Phone</Label>
             <Input {...register("phone")} disabled={isReadOnly} placeholder="+919830012345" />
+          </div>
+          <div>
+            <Label>Secondary Contact Number</Label>
+            <Input {...register("secondaryPhone")} disabled={isReadOnly} placeholder="Alternate / Landline No." />
           </div>
           <div>
             <Label>WhatsApp Phone</Label>
@@ -192,8 +216,55 @@ export function LeadForm({
             <Input type="number" {...register("estimatedBudget", { valueAsNumber: true })} disabled={isReadOnly} placeholder="45000" />
           </div>
           <div>
-            <Label>GSTIN (Optional)</Label>
-            <Input {...register("gstin")} disabled={isReadOnly} className="uppercase font-mono" />
+            <Label>GSTIN (Optional — Auto-Fill)</Label>
+            <div className="flex gap-1.5">
+              <Input
+                {...register("gstin")}
+                disabled={isReadOnly}
+                maxLength={15}
+                placeholder="19ABCDE1234F1Z5"
+                className="uppercase font-mono"
+                onBlur={async () => {
+                  const val = String(watch("gstin") || "").trim().toUpperCase();
+                  if (isReadOnly || val.length !== 15) return;
+                  setValue("gstin", val);
+                  const res = await lookupGstin(val);
+                  if (!res) return;
+                  if (res.tradeName && !watch("businessName")) setValue("businessName", res.tradeName);
+                  if (res.entityType) setValue("entityType", res.entityType);
+                  if (res.address && !watch("address")) setValue("address", res.address);
+                  if (res.pincode) setValue("pincode", res.pincode);
+                  if (res.city) setValue("city", res.city);
+                  if (res.district) setValue("district", res.district);
+                  if (res.state) setValue("state", res.state);
+                  toast.success(res.source.startsWith("LIVE_") ? `GSTIN Verified — Auto-filled ${res.tradeName}!` : `GSTIN parsed: ${res.state} (${res.constitutionOfBusiness})`);
+                }}
+              />
+              {!isReadOnly && (
+                <Button
+                  variant="secondary"
+                  size="icon"
+                  title="Lookup GSTIN details"
+                  disabled={gstLoading || String(watch("gstin") || "").trim().length !== 15}
+                  onClick={async () => {
+                    const val = String(watch("gstin") || "").trim().toUpperCase();
+                    const res = await lookupGstin(val);
+                    if (!res) return toast.error("Invalid GSTIN");
+                    if (res.tradeName && !watch("businessName")) setValue("businessName", res.tradeName);
+                    if (res.entityType) setValue("entityType", res.entityType);
+                    if (res.address && !watch("address")) setValue("address", res.address);
+                    if (res.pincode) setValue("pincode", res.pincode);
+                    if (res.city) setValue("city", res.city);
+                    if (res.district) setValue("district", res.district);
+                    if (res.state) setValue("state", res.state);
+                    toast.success(res.source.startsWith("LIVE_") ? `GSTIN Verified — ${res.tradeName}` : `GSTIN validated (${res.constitutionOfBusiness})`);
+                    if (res.liveLookupHint) toast.info(res.liveLookupHint);
+                  }}
+                >
+                  {gstLoading ? <Loader2 size={13} className="animate-spin text-primary" /> : <Search size={13} />}
+                </Button>
+              )}
+            </div>
           </div>
         </div>
 
@@ -216,8 +287,12 @@ export function LeadForm({
             <Input type="date" {...register("reminderDate")} disabled={isReadOnly} />
           </div>
           <div>
-            <Label>Reminder Time</Label>
-            <Input {...register("reminderTime")} disabled={isReadOnly} placeholder="11:00 AM" />
+            <Label>Follow-Up Time (12-Hr AM/PM)</Label>
+            <Time12HrInput
+              value={watch("reminderTime")}
+              onChange={(val) => setValue("reminderTime", val, { shouldDirty: true })}
+              disabled={isReadOnly}
+            />
           </div>
           <div>
             <Label>Reminder Notes</Label>

@@ -52,7 +52,7 @@ export interface BillableSourcesData {
     service?: { id: string; name: string; hsnSacCode: string | null; gstRate: number | string } | null;
     renewalHistory: Array<{ id: string; acknowledgmentNo: string | null; govtFeePaid: number | string; serviceFeeCharged: number | string; linkedInvoiceId: string | null }>;
   }>;
-  services: Array<{ id: string; name: string; code: string; hsnSacCode: string | null; gstRate: number | string; category?: { name: string } }>;
+  services: Array<{ id: string; name: string; code: string; serviceType?: string; hsnSacCode: string | null; gstRate: number | string; category?: { id?: string; name: string; slug?: string } }>;
   deliverableTasks: Array<{ id: string; code: string; name: string; defaultUnitLabel: string }>;
 }
 
@@ -64,7 +64,7 @@ export function useBillableSources(clientId?: string | null) {
   });
 }
 
-export function useInvoices(filters?: { billingType?: string; isReferred?: boolean }) {
+export function useInvoices(filters?: { billingType?: string; isReferred?: boolean; financialYear?: string }) {
   return useQuery({
     queryKey: [...INVOICES_KEY, filters],
     queryFn: async () =>
@@ -72,6 +72,7 @@ export function useInvoices(filters?: { billingType?: string; isReferred?: boole
         await apiClient.get<InvoiceRecord[]>("/api/billing/invoices", {
           billingType: filters?.billingType || undefined,
           isReferred: filters?.isReferred ? "true" : undefined,
+          financialYear: filters?.financialYear && filters.financialYear !== "ALL" ? filters.financialYear : undefined,
         })
       ).data,
   });
@@ -92,11 +93,14 @@ export function useCreateInvoice() {
       (
         await apiClient.post<InvoiceRecord>("/api/billing/invoices", {
           ...v,
+          subBranchId: v.subBranchId || null,
           projectId: v.projectId || null,
           engagementId: v.engagementId || null,
           quotationId: v.quotationId || null,
           legalRecordId: v.legalRecordId || null,
           legalRenewalId: v.legalRenewalId || null,
+          primaryCategoryId: v.primaryCategoryId || null,
+          serviceStartDate: v.serviceStartDate || null,
           deliveryAssigneeUserId: v.deliveryAssigneeUserId || null,
           deliveryAssigneeTeamId: v.deliveryAssigneeTeamId || null,
           installmentIds: v.installmentIds?.length ? v.installmentIds : undefined,
@@ -108,6 +112,8 @@ export function useCreateInvoice() {
           referralCommissionRate: v.isReferred ? v.referralCommissionRate : null,
           items: v.items.map((it) => ({
             ...it,
+            hsnSacCode: v.billingType === "NON_GST" ? null : (it.hsnSacCode || null),
+            unitLabel: it.unitLabel || "Nos",
             serviceId: it.serviceId || null,
             deliverableTaskId: it.deliverableTaskId || null,
           })),
@@ -143,6 +149,63 @@ export function useRecordReceipt() {
       qc.invalidateQueries({ queryKey: ["erp-engagements"] });
       qc.invalidateQueries({ queryKey: ["erp-projects"] });
       qc.invalidateQueries({ queryKey: ["erp-my-earnings"] });
+      qc.invalidateQueries({ queryKey: ["erp-dashboard-summary"] });
+    },
+  });
+}
+
+export function useUpdateInvoice() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, body }: { id: string; body: Record<string, unknown> }) =>
+      (await apiClient.patch<InvoiceRecord>(`/api/billing/invoices/${id}`, body)).data,
+    onSuccess: (_d, vars) => {
+      qc.invalidateQueries({ queryKey: INVOICES_KEY });
+      qc.invalidateQueries({ queryKey: ["erp-invoice-detail", vars.id] });
+    },
+  });
+}
+
+export function useSendInvoiceEmail() {
+  return useMutation({
+    mutationFn: async ({ id, toEmail, customMessage }: { id: string; toEmail?: string; customMessage?: string }) =>
+      apiClient.post(`/api/billing/invoices/${id}/send`, { toEmail: toEmail || undefined, customMessage: customMessage || undefined }),
+  });
+}
+
+export function useReverseReceipt() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ receiptId, reason }: { receiptId: string; reason: string }) =>
+      apiClient.post(`/api/billing/receipts/${receiptId}/reverse`, { reason }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: INVOICES_KEY });
+      qc.invalidateQueries({ queryKey: ["erp-invoice-detail"] });
+      qc.invalidateQueries({ queryKey: ["erp-accounts"] });
+      qc.invalidateQueries({ queryKey: ["erp-receipts"] });
+    },
+  });
+}
+
+export function useSettleInvoice() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      id,
+      action,
+      settlementDiscountAmount,
+      newDueDate,
+      notes,
+    }: {
+      id: string;
+      action: "SETTLE_DISCOUNT" | "EXTEND_DUE_DATE" | "SEND_REMINDER";
+      settlementDiscountAmount?: number;
+      newDueDate?: string;
+      notes?: string;
+    }) => apiClient.post(`/api/billing/invoices/${id}/settle`, { action, settlementDiscountAmount, newDueDate, notes }),
+    onSuccess: (_d, vars) => {
+      qc.invalidateQueries({ queryKey: INVOICES_KEY });
+      qc.invalidateQueries({ queryKey: ["erp-invoice-detail", vars.id] });
       qc.invalidateQueries({ queryKey: ["erp-dashboard-summary"] });
     },
   });

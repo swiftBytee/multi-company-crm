@@ -6,7 +6,7 @@ import type { LeadFormValues, LeadRecord } from "../schemas/lead.schema";
 
 export const LEADS_KEY = ["erp-leads"] as const;
 
-export function useLeads(filters?: { branchId?: string | null; status?: string }) {
+export function useLeads(filters?: { branchId?: string | null; status?: string; financialYear?: string }) {
   return useQuery({
     queryKey: [...LEADS_KEY, filters],
     queryFn: async () =>
@@ -14,6 +14,7 @@ export function useLeads(filters?: { branchId?: string | null; status?: string }
         await apiClient.get<LeadRecord[]>("/api/crm/leads", {
           branchId: filters?.branchId || undefined,
           status: filters?.status || undefined,
+          financialYear: filters?.financialYear && filters.financialYear !== "ALL" ? filters.financialYear : undefined,
         })
       ).data,
   });
@@ -30,6 +31,7 @@ export function useLeadById(id: string | null) {
 function cleanLead(v: LeadFormValues) {
   return {
     ...v,
+    subBranchId: v.subBranchId || null,
     email: v.email || null,
     interestedCatId: v.interestedCatId || null,
     telecallerId: v.telecallerId || null,
@@ -92,11 +94,35 @@ export function useUpdateLeadStage() {
   });
 }
 
-export function useUnlockLead() {
+export function useRequestUnlockLead() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async ({ id, reason }: { id: string; reason: string }) =>
-      apiClient.post(`/api/crm/leads/${id}/unlock`, { reason }),
+      apiClient.post(`/api/crm/leads/${id}/request-unlock`, { reason }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: LEADS_KEY });
+      qc.invalidateQueries({ queryKey: ["erp-approval-reqs"] });
+    },
+  });
+}
+
+export function useLockLead() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, reason }: { id: string; reason?: string }) =>
+      apiClient.post(`/api/crm/leads/${id}/lock`, { reason }),
+    onSuccess: (_d, vars) => {
+      qc.invalidateQueries({ queryKey: LEADS_KEY });
+      qc.invalidateQueries({ queryKey: ["erp-lead-detail", vars.id] });
+    },
+  });
+}
+
+export function useUnlockLead() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, reason, nextReminderDate }: { id: string; reason: string; nextReminderDate?: string | null }) =>
+      apiClient.post(`/api/crm/leads/${id}/unlock`, { reason, nextReminderDate: nextReminderDate || undefined }),
     onSuccess: (_d, vars) => {
       qc.invalidateQueries({ queryKey: LEADS_KEY });
       qc.invalidateQueries({ queryKey: ["erp-lead-detail", vars.id] });

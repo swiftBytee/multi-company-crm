@@ -34,6 +34,7 @@ model CompanyGeneralSetting {
   publicVerifyBaseUrl     String
   routePingRetentionDays  Int      @default(90)
   defaultFuelRatePerKm    Decimal  @default(0.00) @db.Decimal(8, 2)
+  clientLeadsMinDmMonths  Int      @default(3)
   updatedAt               DateTime @updatedAt
 }
 
@@ -96,6 +97,7 @@ model Branch {
   legalRecords              LegalComplianceRecord[]
   reminderTrackers          ReminderTracker[]
   recurringExpenseSchedules RecurringExpenseSchedule[]
+  workTimesheets            WorkTimesheetLog[]
 }
 
 model SubBranch {
@@ -267,9 +269,14 @@ model BillingDesignProfile {
   subBranchId              String?
   profileName              String
   billingEntityName        String
+  brandTitle               String?
+  brandSubtitle            String?
+  trademarkSymbol          String?
+  certificationBadgeText   String?
   gstin                    String?
   pan                      String?
   cin                      String?
+  msmeUdyamNo              String?
   addressLine              String   @db.Text
   postOffice               String?
   policeStation            String?
@@ -280,6 +287,7 @@ model BillingDesignProfile {
   pincode                  String?
   supportPhone             String?
   supportEmail             String?
+  websiteUrl               String?
   gstInvoicePrefix         String   @default("INV")
   gstLayoutStyle           String   @default("CLASSIC_GST")
   gstBankName              String?
@@ -304,6 +312,8 @@ model BillingDesignProfile {
   nonGstTermsAndConditions String?  @db.Text
   invoiceLogoUrl           String?
   authorizedSignatory      String?
+  authorizedSignatoryTitle String?
+  digitalAuthNote          String?
   signatureImageUrl        String?
   companyStampUrl          String?
   isDefault                Boolean  @default(true)
@@ -355,6 +365,7 @@ model TenantUserRef {
 
   linkedClient              Client?                    @relation("ClientPortalUser", fields: [linkedClientId], references: [id])
   branchAccess              UserBranchAccess[]
+  permissionOverrides       TenantUserPermissionOverride[]
   employeeProfile           EmployeeProfile?
   partnerProfile            PartnerProfile?            @relation("UserPartnerProfile")
   teamMemberships           TeamMember[]
@@ -422,6 +433,9 @@ model TenantUserRef {
   recurringExpenseSchedules RecurringExpenseSchedule[] @relation("RecurringScheduleOwner")
   createdRecurringSchedules RecurringExpenseSchedule[] @relation("RecurringScheduleCreator")
   authoredProfileNotes      ProfileTimelineNote[]      @relation("ProfileNoteAuthor")
+  createdVaultRecords       SecretVaultRecord[]        @relation("VaultCreator")
+  updatedVaultRecords       SecretVaultRecord[]        @relation("VaultUpdater")
+  workTimesheets            WorkTimesheetLog[]         @relation("UserTimesheets")
 }
 
 model UserBranchAccess {
@@ -452,6 +466,23 @@ model TenantRolePermission {
 
   @@unique([masterRoleId, moduleCode])
   @@index([masterRoleId])
+}
+
+model TenantUserPermissionOverride {
+  id         String   @id @default(uuid())
+  userId     String
+  moduleCode String
+  canView    Boolean?
+  canCreate  Boolean?
+  canEdit    Boolean?
+  canDelete  Boolean?
+  canApprove Boolean?
+  updatedAt  DateTime @updatedAt
+
+  user TenantUserRef @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, moduleCode])
+  @@index([userId])
 }
 
 model Team {
@@ -520,6 +551,16 @@ model ServiceCategory {
   services         ServiceMaster[]
   deliverableTasks DeliverableTaskMaster[]
   leads            Lead[]
+  invoices         Invoice[]
+}
+
+model UnitMaster {
+  id        String   @id @default(uuid())
+  name      String   @unique
+  code      String   @unique
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
 }
 
 model ServiceMaster {
@@ -775,6 +816,12 @@ model Client {
   primaryContact        String
   secondaryContact      String?
   designation           String?
+  proprietorName        String?
+  dateOfBirth           DateTime?     @db.Date
+  birthdayLastSentYear  Int?
+  hasPrivateLeadsAccess Boolean       @default(false)
+  portalEnabled         Boolean       @default(false)
+  portalPasswordHash    String?
   phone                 String
   secondaryPhone        String?
   whatsappPhone         String?
@@ -820,6 +867,8 @@ model Client {
   certificates   ClientCertificate[]
   visits         ClientVisit[]
   legalRecords   LegalComplianceRecord[]
+  ownLeads       ClientOwnLead[]
+  vaultRecords   SecretVaultRecord[]
 
   @@index([branchId])
 }
@@ -1008,6 +1057,9 @@ model ServiceEngagement {
   earnings              UserEarningLedger[]
   project               Project?
   legalRecords          LegalComplianceRecord[]
+  tasks                 Task[]
+  expenses              Expense[]
+  timesheets            WorkTimesheetLog[]
 
   @@index([branchId, clientId, status])
 }
@@ -1199,6 +1251,8 @@ model Project {
   expenses              Expense[]
   reimbursementClaims   ReimbursementClaim[]
   invoices              Invoice[]
+  vaultRecords          SecretVaultRecord[]
+  timesheets            WorkTimesheetLog[]
 }
 
 model ProjectAssignment {
@@ -1356,6 +1410,7 @@ model Task {
   id           String       @id @default(uuid())
   branchId     String
   projectId    String?
+  engagementId String?
   title        String
   description  String?      @db.Text
   priority     TaskPriority @default(MEDIUM)
@@ -1368,7 +1423,8 @@ model Task {
   updatedAt    DateTime     @updatedAt
 
   branch     Branch         @relation(fields: [branchId], references: [id])
-  project    Project?       @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  project    Project?           @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  engagement ServiceEngagement? @relation(fields: [engagementId], references: [id], onDelete: SetNull)
   assignedTo TenantUserRef? @relation("TaskAssignee", fields: [assignedToId], references: [id])
   createdBy  TenantUserRef  @relation("TaskCreator", fields: [createdById], references: [id])
 }
@@ -1467,6 +1523,7 @@ model Invoice {
   projectId                String?
   quotationId              String?
   legalRecordId            String?
+  primaryCategoryId        String?
   invoiceDate              DateTime                 @default(now())
   dueDate                  DateTime
   placeOfSupplyStateCode   String?
@@ -1495,6 +1552,8 @@ model Invoice {
   referralCommissionStatus ReferralCommissionStatus @default(NOT_APPLICABLE)
   referralNotes            String?                  @db.Text
   paymentScheduleJson      Json?                    // Custom split billing milestones on the invoice
+  settlementDiscountAmount Decimal                  @default(0.00) @db.Decimal(12, 2)
+  settlementNotes          String?                  @db.Text
   notes                    String?                  @db.Text
   deletedAt                DateTime?
   deletedById              String?
@@ -1509,6 +1568,7 @@ model Invoice {
   project          Project?               @relation(fields: [projectId], references: [id], onDelete: SetNull)
   quotation        Quotation?             @relation(fields: [quotationId], references: [id], onDelete: SetNull)
   legalRecord      LegalComplianceRecord? @relation(fields: [legalRecordId], references: [id], onDelete: SetNull)
+  primaryCategory  ServiceCategory?       @relation(fields: [primaryCategoryId], references: [id], onDelete: SetNull)
   referredByUser   TenantUserRef?        @relation("InvoiceReferrer", fields: [referredByUserId], references: [id], onDelete: SetNull)
   items            InvoiceItem[]
   installments     PaymentInstallment[]
@@ -1531,6 +1591,7 @@ model InvoiceItem {
   deliverableTaskId String?
   description       String
   hsnSacCode     String?
+  unitLabel      String  @default("Nos")
   quantity       Int     @default(1)
   unitRate       Decimal @db.Decimal(12, 2)
   discountAmount Decimal @default(0.00) @db.Decimal(12, 2)
@@ -1650,6 +1711,7 @@ model Expense {
   subBranchId    String?
   categoryId     String
   projectId      String?
+  engagementId   String?
   title          String
   amount         Decimal               @db.Decimal(12, 2)
   gstInputAmount Decimal               @default(0.00) @db.Decimal(12, 2)
@@ -1667,7 +1729,8 @@ model Expense {
   branch     Branch          @relation(fields: [branchId], references: [id])
   subBranch  SubBranch?      @relation(fields: [subBranchId], references: [id])
   category   ExpenseCategory @relation(fields: [categoryId], references: [id])
-  project    Project?        @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  project    Project?           @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  engagement ServiceEngagement? @relation(fields: [engagementId], references: [id], onDelete: SetNull)
   approvedBy TenantUserRef?  @relation("ExpenseApprover", fields: [approvedById], references: [id])
 }
 
@@ -3655,6 +3718,8 @@ model ReminderDispatchLog {
 enum ProfileTargetType {
   CLIENT
   USER
+  PROJECT
+  ENGAGEMENT
 }
 
 enum ProfileNoteVisibility {
@@ -3774,4 +3839,78 @@ model RecurringExpenseOccurrence {
 
   @@unique([scheduleId, cycleNo])
   @@index([dueDate, status])
+}
+
+
+// Exclusive Client-Private Leads CRM (Zero visibility for company staff/admins!)
+model ClientOwnLead {
+  id              String    @id @default(uuid())
+  clientId        String
+  leadName        String
+  companyName     String?
+  phone           String
+  email           String?
+  source          String?
+  stage           String    @default("NEW")
+  estimatedBudget Decimal?  @db.Decimal(12, 2)
+  followUpDate    DateTime? @db.Date
+  notes           String?   @db.Text
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  client Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([clientId, stage])
+  @@index([clientId, followUpDate])
+}
+
+
+model SecretVaultRecord {
+  id                       String   @id @default(uuid())
+  title                    String
+  category                 String   @default("PROJECT_CREDENTIAL")
+  platform                 String?
+  projectId                String?
+  clientId                 String?
+  url                      String?
+  usernameOrEmail          String?
+  secretValueEncrypted     String?  @db.Text
+  secondarySecretEncrypted String?  @db.Text
+  tags                     String?
+  notes                    String?  @db.Text
+  createdById              String
+  updatedById              String?
+  createdAt                DateTime @default(now())
+  updatedAt                DateTime @updatedAt
+
+  project   Project?       @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  client    Client?        @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  createdBy TenantUserRef  @relation("VaultCreator", fields: [createdById], references: [id])
+  updatedBy TenantUserRef? @relation("VaultUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@index([category])
+  @@index([projectId])
+  @@index([clientId])
+}
+
+model WorkTimesheetLog {
+  id           String   @id @default(uuid())
+  branchId     String
+  projectId    String?
+  engagementId String?
+  userId       String
+  workDate     DateTime @db.Date
+  hours        Decimal  @db.Decimal(6, 2)
+  description  String   @db.Text
+  isBillable   Boolean  @default(true)
+  createdAt    DateTime @default(now())
+
+  branch     Branch             @relation(fields: [branchId], references: [id])
+  project    Project?           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  engagement ServiceEngagement? @relation(fields: [engagementId], references: [id], onDelete: Cascade)
+  user       TenantUserRef      @relation("UserTimesheets", fields: [userId], references: [id])
+
+  @@index([projectId, workDate])
+  @@index([engagementId, workDate])
+  @@index([userId, workDate])
 }

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { Badge } from "@/common/components/ui/badge";
+import { CardGridSkeleton } from "@/common/components/Skeleton";
 import { DeliverableProgressCard } from "./DeliverableProgressCard";
 import { useMyDeliverables } from "../hooks/useEngagements";
 
@@ -10,7 +11,7 @@ export function MyDeliverablesTab() {
   const { data = [], isLoading } = useMyDeliverables();
 
   if (isLoading) {
-    return <p className="text-xs text-muted-foreground py-8 text-center">Loading your assigned recurring tasks...</p>;
+    return <CardGridSkeleton count={3} cols={2} />;
   }
 
   if (data.length === 0) {

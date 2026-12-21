@@ -24,9 +24,13 @@ const toNum = (v: unknown) => {
 
 export function RecordReceiptModal({
   invoice,
+  prefillAmount,
+  prefillNotes,
   onClose,
 }: {
   invoice: InvoiceRecord | null;
+  prefillAmount?: number | null;
+  prefillNotes?: string | null;
   onClose: () => void;
 }) {
   const formRef = React.useRef<HTMLFormElement>(null);
@@ -56,20 +60,23 @@ export function RecordReceiptModal({
 
   React.useEffect(() => {
     if (!invoice) return;
+    const maxDue = Number(invoice.balanceDue);
+    const defaultAmt =
+      prefillAmount && prefillAmount > 0 ? Math.min(maxDue, Math.round(prefillAmount * 100) / 100) : maxDue;
     reset({
       splits: [
         {
-          amount: Number(invoice.balanceDue),
+          amount: defaultAmt,
           paymentMode: "UPI",
           transactionId: "",
           chequeNo: "",
           bankName: "",
           financialAccountId: accounts[0]?.id ?? "",
-          notes: "",
+          notes: prefillNotes || "",
         },
       ],
     });
-  }, [invoice, accounts, reset]);
+  }, [invoice, prefillAmount, prefillNotes, accounts, reset]);
 
   const due = Number(invoice?.balanceDue || 0);
   const totalEntering = Math.round(splits.reduce((s, r) => s + Math.max(0, toNum(r?.amount)), 0) * 100) / 100;

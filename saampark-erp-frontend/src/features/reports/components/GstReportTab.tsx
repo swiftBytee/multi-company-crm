@@ -2,6 +2,7 @@
 
 import { Download, DollarSign, FileText, Percent, Receipt } from "lucide-react";
 import { KpiCard } from "@/common/components/KpiCard";
+import { TableRowsSkeleton } from "@/common/components/Skeleton";
 import { StatusBadge } from "@/common/components/StatusBadge";
 import { Button } from "@/common/components/ui/button";
 import { downloadCsv } from "@/common/utility/csvExport";
@@ -66,7 +67,7 @@ export function GstReportTab({ data, isLoading }: { data?: GstSummaryReport; isL
             </thead>
             <tbody className="divide-y divide-border/70">
               {isLoading ? (
-                <tr><td colSpan={8} className="p-6 text-center text-muted-foreground">Loading register...</td></tr>
+                <TableRowsSkeleton rows={5} cols={8} />
               ) : rows.length === 0 ? (
                 <tr><td colSpan={8} className="p-6 text-center text-muted-foreground">No invoices in selected period.</td></tr>
               ) : (

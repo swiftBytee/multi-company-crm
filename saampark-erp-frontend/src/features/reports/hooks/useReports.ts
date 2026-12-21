@@ -101,11 +101,11 @@ export interface AttendanceMonthlyReport {
   }>;
 }
 
-export function useGstReport(params: { from?: string; to?: string; branchId?: string | null }) {
+export function useGstReport(params: { from?: string; to?: string; branchId?: string | null; financialYear?: string }) {
   return useQuery({
     queryKey: ["report-gst", params],
     queryFn: async () =>
-      (await apiClient.get<GstSummaryReport>("/api/reports/gst-summary", { from: params.from, to: params.to, branchId: params.branchId || undefined })).data,
+      (await apiClient.get<GstSummaryReport>("/api/reports/gst-summary", { from: params.from, to: params.to, branchId: params.branchId || undefined, financialYear: params.financialYear && params.financialYear !== "ALL" ? params.financialYear : undefined })).data,
   });
 }
 
@@ -117,11 +117,11 @@ export function useAgingReport(branchId?: string | null) {
   });
 }
 
-export function useSalesFunnelReport(params: { from?: string; to?: string; branchId?: string | null }) {
+export function useSalesFunnelReport(params: { from?: string; to?: string; branchId?: string | null; financialYear?: string }) {
   return useQuery({
     queryKey: ["report-funnel", params],
     queryFn: async () =>
-      (await apiClient.get<SalesFunnelReport>("/api/reports/sales-funnel", { from: params.from, to: params.to, branchId: params.branchId || undefined })).data,
+      (await apiClient.get<SalesFunnelReport>("/api/reports/sales-funnel", { from: params.from, to: params.to, branchId: params.branchId || undefined, financialYear: params.financialYear && params.financialYear !== "ALL" ? params.financialYear : undefined })).data,
   });
 }
 

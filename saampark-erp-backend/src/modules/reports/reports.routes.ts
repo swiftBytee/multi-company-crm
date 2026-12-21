@@ -2,31 +2,35 @@ import { Router } from "express";
 import { asyncHandler } from "../../shared/asyncHandler";
 import { sendSuccess } from "../../shared/response";
 import { round2 } from "../../shared/finance";
+import { parseFinancialYearRange } from "../../shared/date";
 import { requireAuth } from "../../shared/middleware/auth";
 import { requirePermission } from "../../shared/middleware/rbac";
+import { buildBranchScopeWhere } from "../../shared/middleware/branchScope";
 
 const router = Router();
 router.use(requireAuth, requirePermission("REPORTS", "canView"));
 
 function parseDateRange(req: import("express").Request) {
-  const from = req.query.from ? new Date(String(req.query.from)) : null;
-  const to = req.query.to ? new Date(String(req.query.to) + "T23:59:59.999Z") : null;
+  const fy = parseFinancialYearRange(req.query.financialYear ? String(req.query.financialYear) : null);
+  const rawFrom = req.query.from ? new Date(String(req.query.from)) : fy?.gte ?? null;
+  const rawTo = req.query.to ? new Date(String(req.query.to) + "T23:59:59.999Z") : fy?.lte ?? null;
   const branchId = req.query.branchId ? String(req.query.branchId) : undefined;
   return {
     branchId,
-    from: from && !isNaN(from.getTime()) ? from : undefined,
-    to: to && !isNaN(to.getTime()) ? to : undefined,
+    from: rawFrom && !isNaN(rawFrom.getTime()) ? rawFrom : undefined,
+    to: rawTo && !isNaN(rawTo.getTime()) ? rawTo : undefined,
   };
 }
 
 // 1. GSTR-1 / GST vs Non-GST Sales Tax Register
 router.get("/gst-summary", asyncHandler(async (req, res) => {
-  const { branchId, from, to } = parseDateRange(req);
+  const { from, to } = parseDateRange(req);
+  const branchWhere = await buildBranchScopeWhere(req);
   const invoices = await req.tenantDb.invoice.findMany({
     where: {
       deletedAt: null,
       status: { not: "CANCELLED" },
-      ...(branchId ? { branchId } : {}),
+      ...branchWhere,
       ...(from || to ? { invoiceDate: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } } : {}),
     },
     include: {
@@ -81,13 +85,13 @@ router.get("/gst-summary", asyncHandler(async (req, res) => {
 
 // 2. Receivables Aging Report (Current, 1-30, 31-60, 61-90, 90+ Days)
 router.get("/receivables-aging", asyncHandler(async (req, res) => {
-  const { branchId } = parseDateRange(req);
+  const branchWhere = await buildBranchScopeWhere(req);
   const dueInvoices = await req.tenantDb.invoice.findMany({
     where: {
       deletedAt: null,
       status: { notIn: ["CANCELLED", "PAID"] },
       balanceDue: { gt: 0 },
-      ...(branchId ? { branchId } : {}),
+      ...branchWhere,
     },
     include: {
       client: { select: { id: true, clientCode: true, companyName: true, phone: true } },
@@ -131,16 +135,17 @@ router.get("/receivables-aging", asyncHandler(async (req, res) => {
 
 // 3. CRM Sales Funnel & Field Visit Conversion Report
 router.get("/sales-funnel", asyncHandler(async (req, res) => {
-  const { branchId, from, to } = parseDateRange(req);
+  const { from, to } = parseDateRange(req);
+  const branchWhere = await buildBranchScopeWhere(req);
   const dateFilter = from || to ? { createdAt: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } } : {};
 
   const [leads, visits] = await Promise.all([
     req.tenantDb.lead.findMany({
-      where: { deletedAt: null, ...(branchId ? { branchId } : {}), ...dateFilter },
+      where: { deletedAt: null, ...branchWhere, ...dateFilter },
       select: { status: true, source: true, estimatedBudget: true, convertedClientId: true, isLocked: true },
     }),
     req.tenantDb.clientVisit.findMany({
-      where: { ...(branchId ? { branchId } : {}), ...dateFilter },
+      where: { ...branchWhere, ...dateFilter },
       select: { status: true, outcome: true },
     }),
   ]);
@@ -253,14 +258,14 @@ router.get("/attendance-monthly", asyncHandler(async (req, res) => {
   const now = new Date();
   const month = Math.min(12, Math.max(1, Number(req.query.month || now.getUTCMonth() + 1)));
   const year = Math.max(2024, Number(req.query.year || now.getUTCFullYear()));
-  const branchId = req.query.branchId ? String(req.query.branchId) : undefined;
+  const branchWhere = await buildBranchScopeWhere(req);
 
   const start = new Date(Date.UTC(year, month - 1, 1));
   const end = new Date(Date.UTC(year, month, 1));
 
   const [employees, attendance] = await Promise.all([
     req.tenantDb.employeeProfile.findMany({
-      where: { employmentStatus: "ACTIVE", ...(branchId ? { branchId } : {}) },
+      where: { employmentStatus: "ACTIVE", ...branchWhere },
       include: { user: { select: { fullName: true, email: true } }, branch: { select: { name: true } } },
       orderBy: { employeeCode: "asc" },
     }),
@@ -297,6 +302,151 @@ router.get("/attendance-monthly", asyncHandler(async (req, res) => {
   });
 
   return sendSuccess(res, { month, year, employeeCount: employees.length, rows });
+}));
+
+
+router.get("/branch-performance", asyncHandler(async (req, res) => {
+  const { from, to } = parseDateRange(req);
+  const branchWhere = await buildBranchScopeWhere(req);
+  const branchFilterId = req.query.branchId ? String(req.query.branchId) : undefined;
+  const subBranchFilterId = req.query.subBranchId ? String(req.query.subBranchId) : undefined;
+
+  const [branches, invoices, expenses, leadsCount, clientsCount] = await Promise.all([
+    req.tenantDb.branch.findMany({
+      where: { isActive: true, ...(branchFilterId ? { id: branchFilterId } : {}) },
+      include: { subBranches: { where: { isActive: true }, select: { id: true, subBranchCode: true, name: true } } },
+      orderBy: [{ isHeadOffice: "desc" }, { name: "asc" }],
+    }),
+    req.tenantDb.invoice.findMany({
+      where: {
+        deletedAt: null, status: { not: "CANCELLED" }, ...branchWhere,
+        ...(branchFilterId ? { branchId: branchFilterId } : {}),
+        ...(subBranchFilterId ? { subBranchId: subBranchFilterId } : {}),
+        ...(from || to ? { invoiceDate: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } } : {}),
+      },
+      include: { branch: { select: { id: true, branchCode: true, name: true } }, subBranch: { select: { id: true, subBranchCode: true, name: true } }, primaryCategory: { select: { name: true } }, client: { select: { id: true, clientCode: true, companyName: true } } },
+    }),
+    req.tenantDb.expense.findMany({
+      where: {
+        deletedAt: null, approvalStatus: "APPROVED", ...branchWhere,
+        ...(branchFilterId ? { branchId: branchFilterId } : {}),
+        ...(subBranchFilterId ? { subBranchId: subBranchFilterId } : {}),
+        ...(from || to ? { expenseDate: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } } : {}),
+      },
+      include: { branch: { select: { id: true, branchCode: true, name: true } }, subBranch: { select: { id: true, subBranchCode: true, name: true } }, category: { select: { name: true } } },
+    }),
+    req.tenantDb.lead.count({
+      where: {
+        deletedAt: null, ...branchWhere,
+        ...(branchFilterId ? { branchId: branchFilterId } : {}),
+        ...(subBranchFilterId ? { subBranchId: subBranchFilterId } : {}),
+        ...(from || to ? { createdAt: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } } : {}),
+      },
+    }),
+    req.tenantDb.client.count({
+      where: { deletedAt: null, ...branchWhere, ...(branchFilterId ? { branchId: branchFilterId } : {}), ...(subBranchFilterId ? { subBranchId: subBranchFilterId } : {}) },
+    }),
+  ]);
+
+  const bySource: Record<string, number> = {};
+  const byCategory: Record<string, number> = {};
+  const expenseByCategory: Record<string, number> = {};
+
+  type UnitRow = {
+    key: string; branchId: string; branchName: string; branchCode: string;
+    subBranchId: string | null; subBranchName: string | null; invoiceCount: number;
+    gstRevenue: number; nonGstRevenue: number; totalInvoiced: number; totalCollected: number;
+    totalDue: number; totalExpenses: number; netProfit: number; marginPct: number;
+  };
+  const unitMap = new Map<string, UnitRow>();
+  const ensureUnit = (bId: string, bName: string, bCode: string, sbId: string | null, sbName: string | null) => {
+    const key = sbId ? `${bId}:${sbId}` : `${bId}:MAIN`;
+    let row = unitMap.get(key);
+    if (!row) {
+      row = { key, branchId: bId, branchName: bName, branchCode: bCode, subBranchId: sbId, subBranchName: sbName, invoiceCount: 0, gstRevenue: 0, nonGstRevenue: 0, totalInvoiced: 0, totalCollected: 0, totalDue: 0, totalExpenses: 0, netProfit: 0, marginPct: 0 };
+      unitMap.set(key, row);
+    }
+    return row;
+  };
+
+  for (const b of branches) {
+    ensureUnit(b.id, b.name, b.branchCode, null, null);
+    for (const sb of b.subBranches) ensureUnit(b.id, b.name, b.branchCode, sb.id, sb.name);
+  }
+  for (const inv of invoices) {
+    const u = ensureUnit(inv.branch.id, inv.branch.name, inv.branch.branchCode, inv.subBranch?.id ?? null, inv.subBranch?.name ?? null);
+    const gt = Number(inv.grandTotal), paid = Number(inv.amountPaid), due = Number(inv.balanceDue);
+    u.invoiceCount += 1; u.totalInvoiced = round2(u.totalInvoiced + gt); u.totalCollected = round2(u.totalCollected + paid); u.totalDue = round2(u.totalDue + due);
+    if (inv.billingType === "GST") u.gstRevenue = round2(u.gstRevenue + gt); else u.nonGstRevenue = round2(u.nonGstRevenue + gt);
+    const src = inv.sourceType || "DIRECT"; bySource[src] = round2((bySource[src] || 0) + gt);
+    const cat = inv.primaryCategory?.name || src.replaceAll("_", " "); byCategory[cat] = round2((byCategory[cat] || 0) + gt);
+  }
+  for (const exp of expenses) {
+    const u = ensureUnit(exp.branch.id, exp.branch.name, exp.branch.branchCode, exp.subBranch?.id ?? null, exp.subBranch?.name ?? null);
+    const amt = Number(exp.amount); u.totalExpenses = round2(u.totalExpenses + amt);
+    const cat = exp.category?.name || "Operational"; expenseByCategory[cat] = round2((expenseByCategory[cat] || 0) + amt);
+  }
+
+  const rows = Array.from(unitMap.values()).map((u) => {
+    const netProfit = round2(u.totalCollected - u.totalExpenses);
+    const marginPct = u.totalCollected > 0 ? Math.round((netProfit / u.totalCollected) * 100) : 0;
+    return { ...u, netProfit, marginPct };
+  });
+
+  const totals = {
+    totalInvoiced: round2(rows.reduce((s, r) => s + r.totalInvoiced, 0)),
+    totalCollected: round2(rows.reduce((s, r) => s + r.totalCollected, 0)),
+    totalDue: round2(rows.reduce((s, r) => s + r.totalDue, 0)),
+    gstRevenue: round2(rows.reduce((s, r) => s + r.gstRevenue, 0)),
+    nonGstRevenue: round2(rows.reduce((s, r) => s + r.nonGstRevenue, 0)),
+    totalExpenses: round2(rows.reduce((s, r) => s + r.totalExpenses, 0)),
+    netProfit: round2(rows.reduce((s, r) => s + r.totalCollected - r.totalExpenses, 0)),
+    leadsCount, clientsCount,
+  };
+
+  // 6-Month Revenue vs Expense Trend & Top Clients Leaderboard
+  const mMap = new Map<string, { month: string; invoiced: number; collected: number; expenses: number }>();
+  const nowRef = new Date();
+  for (let i = 5; i >= 0; i--) {
+    const d = new Date(Date.UTC(nowRef.getUTCFullYear(), nowRef.getUTCMonth() - i, 1));
+    const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+    mMap.set(key, { month: d.toLocaleString("en-IN", { month: "short", year: "2-digit" }), invoiced: 0, collected: 0, expenses: 0 });
+  }
+  const clientAgg = new Map<string, { id: string; clientCode: string; companyName: string; invoiced: number; collected: number; due: number; invoiceCount: number }>();
+  for (const inv of invoices) {
+    const d = new Date(inv.invoiceDate);
+    const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+    const slot = mMap.get(key);
+    if (slot) {
+      slot.invoiced = round2(slot.invoiced + Number(inv.grandTotal));
+      slot.collected = round2(slot.collected + Number(inv.amountPaid));
+    }
+    if (inv.client) {
+      const c = clientAgg.get(inv.client.id) ?? { id: inv.client.id, clientCode: inv.client.clientCode, companyName: inv.client.companyName, invoiced: 0, collected: 0, due: 0, invoiceCount: 0 };
+      c.invoiced = round2(c.invoiced + Number(inv.grandTotal));
+      c.collected = round2(c.collected + Number(inv.amountPaid));
+      c.due = round2(c.due + Number(inv.balanceDue));
+      c.invoiceCount += 1;
+      clientAgg.set(inv.client.id, c);
+    }
+  }
+  for (const exp of expenses) {
+    const d = new Date(exp.expenseDate);
+    const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+    const slot = mMap.get(key);
+    if (slot) slot.expenses = round2(slot.expenses + Number(exp.amount));
+  }
+  const topClients = Array.from(clientAgg.values()).sort((a, b) => b.invoiced - a.invoiced).slice(0, 10);
+
+  return sendSuccess(res, {
+    totals,
+    rows,
+    monthlyTrend: Array.from(mMap.values()),
+    topClients,
+    incomeBySource: Object.entries(bySource).map(([source, amount]) => ({ source, amount })).sort((a, b) => b.amount - a.amount),
+    incomeByCategory: Object.entries(byCategory).map(([category, amount]) => ({ category, amount })).sort((a, b) => b.amount - a.amount),
+    expensesByCategory: Object.entries(expenseByCategory).map(([category, amount]) => ({ category, amount })).sort((a, b) => b.amount - a.amount),
+  });
 }));
 
 export default router;

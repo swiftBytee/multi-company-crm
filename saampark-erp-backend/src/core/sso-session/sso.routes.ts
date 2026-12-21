@@ -5,9 +5,11 @@ import { sendSuccess } from "../../shared/response";
 import { env } from "../../config/env";
 import { AppError } from "../../shared/errors";
 import { signTenantToken } from "../../shared/jwt";
+import { verifyPassword } from "../../shared/crypto";
 import { requireAuth } from "../../shared/middleware/auth";
 import { validateBody } from "../../shared/middleware/validate";
 import { getOrCreateTenantPool, TenantInfo } from "../tenant-manager/poolManager";
+import { resolveEffectivePermissions } from "../rbac/rolePresets";
 
 const router = Router();
 
@@ -97,13 +99,26 @@ router.post(
       maxAge: 12 * 60 * 60 * 1000,
     });
 
-    const permissions = await pool.prisma.tenantRolePermission.findMany({
-      where: { masterRoleId: role.id },
-    });
+    const [permissions, branchAccess] = await Promise.all([
+      resolveEffectivePermissions(pool.prisma, {
+        userId: tenantUser.id,
+        activeRoleId: role.id,
+        activeRoleSlug: role.slug,
+        isSuperAdmin: user.isSuperAdmin,
+      }),
+      pool.prisma.userBranchAccess.findMany({
+        where: { userId: tenantUser.id },
+        include: {
+          branch: { select: { id: true, branchCode: true, name: true } },
+          subBranch: { select: { id: true, subBranchCode: true, name: true } },
+        },
+        orderBy: [{ isDefault: "desc" }],
+      }),
+    ]);
 
     return sendSuccess(res, {
       token,
-      user: { ...tenantUser, linkedClientId },
+      user: { ...tenantUser, linkedClientId, branchAccess },
       activeRole: role,
       company,
       permissions,
@@ -114,13 +129,101 @@ router.post(
 router.get("/me", requireAuth, asyncHandler(async (req, res) => {
   const user = await req.tenantDb.tenantUserRef.findUnique({
     where: { id: req.user!.sub },
-    include: { branchAccess: true, employeeProfile: true, partnerProfile: true },
+    include: {
+      branchAccess: {
+        include: {
+          branch: { select: { id: true, branchCode: true, name: true } },
+          subBranch: { select: { id: true, subBranchCode: true, name: true } },
+        },
+        orderBy: [{ isDefault: "desc" }],
+      },
+      employeeProfile: true,
+      partnerProfile: true,
+    },
   });
-  const permissions = await req.tenantDb.tenantRolePermission.findMany({
-    where: { masterRoleId: req.user!.activeRoleId },
+  const permissions = await resolveEffectivePermissions(req.tenantDb, {
+    userId: req.user!.sub,
+    activeRoleId: req.user!.activeRoleId,
+    activeRoleSlug: req.user!.activeRoleSlug,
+    isSuperAdmin: req.user!.isSuperAdmin,
   });
   return sendSuccess(res, { session: req.user, user, permissions, company: req.tenantInfo });
 }));
+
+router.post(
+  "/client-login",
+  validateBody(z.object({ email: z.string().email(), password: z.string().min(4) })),
+  asyncHandler(async (req, res) => {
+    const email = String(req.body.email).trim().toLowerCase();
+    const client = await req.tenantDb.client.findFirst({
+      where: { email, deletedAt: null, portalEnabled: true },
+    });
+    if (!client || !verifyPassword(req.body.password, client.portalPasswordHash)) {
+      throw new AppError(401, "Invalid client portal email or password", "CLIENT_LOGIN_FAILED");
+    }
+
+    const masterKey = `client:${client.id}`;
+    const tenantUser = await req.tenantDb.tenantUserRef.upsert({
+      where: { masterUserId: masterKey },
+      update: {
+        fullName: client.primaryContact || client.companyName,
+        email,
+        phone: client.phone,
+        linkedClientId: client.id,
+        isActive: true,
+      },
+      create: {
+        masterUserId: masterKey,
+        fullName: client.primaryContact || client.companyName,
+        email,
+        phone: client.phone,
+        linkedClientId: client.id,
+        isSuperAdmin: false,
+        isActive: true,
+      },
+    });
+
+    const role = { id: "client-portal-role", name: "Client Portal", slug: "clients" };
+    const company = req.tenantInfo;
+    const token = signTenantToken({
+      sub: tenantUser.id,
+      masterUserId: masterKey,
+      email,
+      fullName: tenantUser.fullName,
+      isSuperAdmin: false,
+      linkedClientId: client.id,
+      companyId: company.id,
+      companyCode: company.code,
+      domain: req.tenantDomain,
+      activeRoleId: role.id,
+      activeRoleName: role.name,
+      activeRoleSlug: role.slug,
+      enabledModules: company.enabledModules,
+    });
+
+    res.cookie("saampark_tenant_token", token, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: env.NODE_ENV === "production",
+      maxAge: 12 * 60 * 60 * 1000,
+    });
+
+    const permissions = await resolveEffectivePermissions(req.tenantDb, {
+      userId: tenantUser.id,
+      activeRoleId: role.id,
+      activeRoleSlug: role.slug,
+      isSuperAdmin: false,
+    });
+
+    return sendSuccess(res, {
+      token,
+      user: { ...tenantUser, linkedClientId: client.id, branchAccess: [] },
+      activeRole: role,
+      company,
+      permissions,
+    }, "Client portal session established");
+  })
+);
 
 router.post("/logout", asyncHandler(async (_req, res) => {
   res.clearCookie("saampark_tenant_token");

@@ -2,11 +2,13 @@ import { z } from "zod";
 
 export const leadSchema = z.object({
   branchId: z.string().uuid("Select branch"),
+  subBranchId: z.string().optional().nullable(),
   entityType: z.enum(["ORGANIZATION", "INDIVIDUAL"]),
   businessName: z.string().min(2, "Business / Lead name required"),
   businessVertical: z.string().optional(),
   primaryContact: z.string().min(1, "Contact person required"),
   phone: z.string().min(6, "Valid phone required"),
+  secondaryPhone: z.string().optional(),
   whatsappPhone: z.string().optional(),
   email: z.string().email("Valid email").optional().or(z.literal("")),
   gstin: z.string().optional(),
@@ -47,11 +49,13 @@ export interface LeadRecord {
   id: string;
   leadCode: string;
   branchId: string;
+  subBranchId?: string | null;
   entityType: "ORGANIZATION" | "INDIVIDUAL";
   businessName: string;
   businessVertical: string | null;
   primaryContact: string;
   phone: string;
+  secondaryPhone?: string | null;
   whatsappPhone: string | null;
   email: string | null;
   gstin: string | null;
@@ -78,8 +82,12 @@ export interface LeadRecord {
   isLocked: boolean;
   lockedReason: string | null;
   convertedClientId: string | null;
-  telecaller?: { id: string; fullName: string } | null;
-  owner?: { id: string; fullName: string } | null;
-  assignedTo?: { id: string; fullName: string } | null;
+  telecaller?: { id: string; fullName: string; avatarUrl?: string | null } | null;
+  owner?: { id: string; fullName: string; avatarUrl?: string | null } | null;
+  assignedTo?: { id: string; fullName: string; avatarUrl?: string | null } | null;
+  createdAt?: string;
+  branch?: { id: string; name: string; branchCode: string } | null;
+  subBranch?: { id: string; name: string; subBranchCode: string } | null;
+  interestedCat?: { id: string; name: string } | null;
   stageHistory?: LeadStageEntry[];
 }

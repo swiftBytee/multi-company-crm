@@ -4,7 +4,11 @@ import * as React from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { CheckCheck, ExternalLink, Plus, ShieldCheck } from "lucide-react";
+import { CheckCheck, ExternalLink, GitBranch, Plus, ShieldCheck } from "lucide-react";
+import type { UserBranchAccessItem } from "@/store/useTenantStore";
+import { TableRowsSkeleton } from "@/common/components/Skeleton";
+import { UserBranchAccessModal } from "./components/UserBranchAccessModal";
+import { UserPermissionOverridesModal } from "./components/UserPermissionOverridesModal";
 import { apiClient } from "@/common/utility/apiClient";
 import { Tabs } from "@/common/components/Tabs";
 import { SearchableSelect } from "@/common/components/SearchableSelect";
@@ -20,8 +24,10 @@ interface TenantUserRow {
   fullName: string;
   email: string;
   isSuperAdmin: boolean;
+  branchAccess?: UserBranchAccessItem[];
   employeeProfile?: { employeeCode: string; employeeCategory: string; workMode: string } | null;
   partnerProfile?: { partnerCode: string } | null;
+  _count?: { permissionOverrides: number };
 }
 
 interface CompanyRoleItem {
@@ -57,6 +63,14 @@ export function RbacIndex() {
   const [teamDesc, setTeamDesc] = React.useState("");
   const [teamMemberIds, setTeamMemberIds] = React.useState<string[]>([]);
   const [teamLeadId, setTeamLeadId] = React.useState("");
+  const [branchAccessUser, setBranchAccessUser] = React.useState<TenantUserRow | null>(null);
+  const [overrideUser, setOverrideUser] = React.useState<TenantUserRow | null>(null);
+  const [presetSlug, setPresetSlug] = React.useState("");
+
+  const { data: presets = [] } = useQuery({
+    queryKey: ["rbac-presets"],
+    queryFn: async () => (await apiClient.get<Array<{ slug: string; label: string; description: string; activeModuleCount: number }>>("/api/rbac/presets")).data,
+  });
 
   const { data: modules = [] } = useQuery({
     queryKey: ["rbac-modules"],
@@ -132,6 +146,16 @@ export function RbacIndex() {
     mutationFn: async () => apiClient.put(`/api/rbac/permissions/${selectedRoleId}`, { permissions: matrix }),
     onSuccess: () => toast.success(`Permissions saved for ${selectedRole?.name || "role"}`),
     onError: (err) => toast.error(err instanceof Error ? err.message : "Save failed"),
+  });
+
+  const applyPresetMut = useMutation({
+    mutationFn: async (slug: string) => (await apiClient.post<PermRow[]>(`/api/rbac/permissions/${selectedRoleId}/apply-preset`, { roleSlug: slug })).data,
+    onSuccess: (savedRows) => {
+      const map = new Map(savedRows.map((p) => [p.moduleCode, p]));
+      setMatrix(modules.map((m) => { const ex = map.get(m); return { moduleCode: m, canView: ex?.canView ?? false, canCreate: ex?.canCreate ?? false, canEdit: ex?.canEdit ?? false, canDelete: ex?.canDelete ?? false, canApprove: ex?.canApprove ?? false }; }));
+      toast.success("Fixed role preset applied & saved cleanly");
+    },
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Failed to apply preset"),
   });
 
   const createTeamMut = useMutation({
@@ -226,22 +250,20 @@ export function RbacIndex() {
                 />
               </div>
               {selectedRole && (
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-end gap-2">
                   <Badge tone={selectedRole.scope === "GLOBAL" ? "blue" : "purple"}>{selectedRole.scope}</Badge>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() =>
-                      setMatrix((prev) =>
-                        prev.map((r) => ({ ...r, canView: true, canCreate: true, canEdit: true, canDelete: false, canApprove: false }))
-                      )
-                    }
-                  >
-                    <CheckCheck size={13} /> Standard Staff Preset
+                  <div className="w-56">
+                    <SearchableSelect
+                      options={presets.map((p) => ({ value: p.slug, label: p.label, badge: `${p.activeModuleCount} mods`, subtitle: p.description }))}
+                      value={presetSlug || selectedRole.slug}
+                      onChange={setPresetSlug}
+                      placeholder="Pick fixed role preset..."
+                    />
+                  </div>
+                  <Button size="sm" variant="secondary" isLoading={applyPresetMut.isPending} onClick={() => applyPresetMut.mutate(presetSlug || selectedRole.slug)}>
+                    <CheckCheck size={13} /> Apply Preset
                   </Button>
-                  <Button size="sm" onClick={() => saveMut.mutate()} isLoading={saveMut.isPending}>
-                    Save Permissions
-                  </Button>
+                  <Button size="sm" onClick={() => saveMut.mutate()} isLoading={saveMut.isPending}>Save Matrix</Button>
                 </div>
               )}
             </div>
@@ -252,7 +274,7 @@ export function RbacIndex() {
                 Choose a role above to load and customize its module permissions.
               </p>
             ) : loadingMatrix ? (
-              <p className="text-xs text-muted-foreground p-8 text-center">Loading permission matrix...</p>
+              <table className="w-full text-xs"><tbody><TableRowsSkeleton rows={8} cols={6} /></tbody></table>
             ) : (
               <table className="w-full text-xs">
                 <thead className="bg-muted border-b border-border">
@@ -316,30 +338,62 @@ export function RbacIndex() {
               <tr>
                 <th className="px-3 py-2.5 text-left font-bold uppercase text-[11px] text-muted-foreground">User</th>
                 <th className="px-3 py-2.5 text-left font-bold uppercase text-[11px] text-muted-foreground">Profile Tags</th>
-                <th className="px-3 py-2.5 text-right font-bold uppercase text-[11px] text-muted-foreground">360° View</th>
+                <th className="px-3 py-2.5 text-left font-bold uppercase text-[11px] text-muted-foreground">Branch / Sub-Branch Scope</th>
+                <th className="px-3 py-2.5 text-right font-bold uppercase text-[11px] text-muted-foreground">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border/70">
-              {users.map((u) => (
-                <tr key={u.id} className="hover:bg-primary/[0.03]">
-                  <td className="px-3 py-2.5">
-                    <p className="font-bold">{u.fullName}</p>
-                    <p className="text-[11px] text-muted-foreground">{u.email}</p>
-                  </td>
-                  <td className="px-3 py-2.5">
-                    <div className="flex flex-wrap gap-1">
-                      {u.isSuperAdmin && <Badge tone="purple">Super Admin</Badge>}
-                      {u.employeeProfile && <Badge tone="blue">{u.employeeProfile.employeeCategory}</Badge>}
-                      {u.partnerProfile && <Badge tone="emerald">Partner {u.partnerProfile.partnerCode}</Badge>}
-                    </div>
-                  </td>
-                  <td className="px-3 py-2.5 text-right">
-                    <Link href={`/users/${u.id}`}>
-                      <Button variant="secondary" size="sm"><ExternalLink size={12} /> 360° Profile</Button>
-                    </Link>
-                  </td>
-                </tr>
-              ))}
+              {users.map((u) => {
+                const access = u.branchAccess ?? [];
+                return (
+                  <tr key={u.id} className="hover:bg-primary/[0.03]">
+                    <td className="px-3 py-2.5">
+                      <p className="font-bold">{u.fullName}</p>
+                      <p className="text-[11px] text-muted-foreground">{u.email}</p>
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <div className="flex flex-wrap gap-1">
+                        {u.isSuperAdmin && <Badge tone="purple">Super Admin</Badge>}
+                        {u.employeeProfile && <Badge tone="blue">{u.employeeProfile.employeeCategory}</Badge>}
+                        {u.partnerProfile && <Badge tone="emerald">Partner {u.partnerProfile.partnerCode}</Badge>}
+                      </div>
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <div className="flex flex-wrap gap-1">
+                        {u.isSuperAdmin || access.length === 0 ? (
+                          <Badge tone="emerald">Company-Wide (All Branches)</Badge>
+                        ) : (
+                          access.map((a) => (
+                            <Badge key={a.id} tone={a.subBranch ? "purple" : "blue"}>
+                              {a.branch?.branchCode || "Branch"}
+                              {a.subBranch ? ` → ${a.subBranch.subBranchCode}` : " (All)"}
+                              {a.isDefault ? " ★" : ""}
+                            </Badge>
+                          ))
+                        )}
+                      </div>
+                    </td>
+                    <td className="px-3 py-2.5 text-right">
+                      <div className="inline-flex items-center gap-1.5">
+                        {!u.isSuperAdmin && (
+                          <>
+                            <Button variant="secondary" size="sm" onClick={() => setOverrideUser(u)}>
+                              <ShieldCheck size={12} /> Custom Access
+                              {u._count?.permissionOverrides ? <Badge tone="purple" className="ml-1">{u._count.permissionOverrides}</Badge> : null}
+                            </Button>
+                            <Button variant="secondary" size="sm" onClick={() => setBranchAccessUser(u)}>
+                              <GitBranch size={12} /> Branch Access
+                            </Button>
+                          </>
+                        )}
+                        <Link href={`/users/${u.id}`}>
+                          <Button variant="secondary" size="sm"><ExternalLink size={12} /> 360° Profile</Button>
+                        </Link>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -433,6 +487,9 @@ export function RbacIndex() {
           )}
         </div>
       </AppPopup>
+
+      <UserBranchAccessModal user={branchAccessUser} onClose={() => setBranchAccessUser(null)} />
+      <UserPermissionOverridesModal user={overrideUser} modules={modules} onClose={() => setOverrideUser(null)} />
     </div>
   );
 }

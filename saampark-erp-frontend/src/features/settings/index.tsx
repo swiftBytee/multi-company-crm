@@ -3,27 +3,29 @@
 import * as React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Mail, Palette, Receipt, Send, Settings as SettingsIcon, Upload } from "lucide-react";
-import { apiClient, resolveUploadUrl } from "@/common/utility/apiClient";
+import { Lock, Mail, Palette, Plus, Ruler, Send, Settings as SettingsIcon, Trash2 } from "lucide-react";
+import { apiClient } from "@/common/utility/apiClient";
 import { Tabs } from "@/common/components/Tabs";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/common/components/ui/card";
 import { Button } from "@/common/components/ui/button";
 import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
 import { StatusBadge } from "@/common/components/StatusBadge";
+import dynamic from "next/dynamic";
+import { PageShellSkeleton } from "@/common/components/Skeleton";
+
+const BillingStudioTab = dynamic(
+  () => import("./components/BillingStudioTab").then((m) => m.BillingStudioTab),
+  { ssr: false, loading: () => <PageShellSkeleton /> }
+);
 
 export function SettingsIndex() {
   const qc = useQueryClient();
-  const [tab, setTab] = React.useState("theme");
+  const [tab, setTab] = React.useState("billing");
 
   const { data: branches = [] } = useQuery({
     queryKey: ["settings-branches"],
     queryFn: async () => (await apiClient.get<Array<{ id: string; name: string; branchCode: string }>>("/api/org/branches")).data,
-  });
-  const { data: billingProfiles = [] } = useQuery({
-    queryKey: ["settings-billing"],
-    queryFn: async () =>
-      (await apiClient.get<Array<Record<string, string | null>>>("/api/org/billing-profiles")).data,
   });
   const { data: smtpList = [] } = useQuery({
     queryKey: ["settings-smtp"],
@@ -45,6 +47,21 @@ export function SettingsIndex() {
   const [smtpPass, setSmtpPass] = React.useState("");
   const [smtpFrom, setSmtpFrom] = React.useState("");
   const [testTo, setTestTo] = React.useState("");
+  const [unitName, setUnitName] = React.useState("");
+  const [unitCode, setUnitCode] = React.useState("");
+  const [minDmMonths, setMinDmMonths] = React.useState(3);
+
+  const { data: units = [] } = useQuery({
+    queryKey: ["org-units"],
+    queryFn: async () => (await apiClient.get<Array<{ id: string; name: string; code: string }>>("/api/org/units")).data,
+  });
+  const { data: genSettings } = useQuery({
+    queryKey: ["org-gen-settings"],
+    queryFn: async () => (await apiClient.get<{ clientLeadsMinDmMonths?: number } | null>("/api/org/settings")).data,
+  });
+  React.useEffect(() => {
+    if (genSettings?.clientLeadsMinDmMonths) setMinDmMonths(genSettings.clientLeadsMinDmMonths);
+  }, [genSettings]);
 
   const saveTheme = async () => {
     try {
@@ -101,19 +118,6 @@ export function SettingsIndex() {
     }
   };
 
-  const uploadBillingAsset = async (profileId: string, assetField: string, file?: File | null) => {
-    if (!file) return;
-    const fd = new FormData();
-    fd.append("file", file);
-    try {
-      await apiClient.post(`/api/org/billing-profiles/${profileId}/upload/${assetField}`, fd);
-      qc.invalidateQueries({ queryKey: ["settings-billing"] });
-      toast.success(`${assetField} uploaded`);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Upload failed");
-    }
-  };
-
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -121,23 +125,30 @@ export function SettingsIndex() {
           <h1 className="text-lg font-extrabold tracking-tight inline-flex items-center gap-2">
             <SettingsIcon size={18} className="text-primary" /> Organization Studio
           </h1>
-          <p className="text-xs text-muted-foreground">Dynamic Theme Palettes, Multi-Level SMTP Fallback &amp; GST/Non-GST Billing Assets.</p>
+          <p className="text-xs text-muted-foreground">
+            Separate GST &amp; Non-GST Billing Design Studio, Dynamic Theme Palettes &amp; Multi-Level SMTP Fallback.
+          </p>
         </div>
-        <select value={scopeBranchId} onChange={(e) => setScopeBranchId(e.target.value)} className="inputField w-56">
-          <option value="">Company Scope (Default)</option>
-          {branches.map((b) => <option key={b.id} value={b.id}>Branch: {b.branchCode} — {b.name}</option>)}
-        </select>
+        {tab !== "billing" && (
+          <select value={scopeBranchId} onChange={(e) => setScopeBranchId(e.target.value)} className="inputField w-56">
+            <option value="">Company Scope (Default)</option>
+            {branches.map((b) => <option key={b.id} value={b.id}>Branch: {b.branchCode} — {b.name}</option>)}
+          </select>
+        )}
       </div>
 
       <Tabs
         activeTab={tab}
         onChange={setTab}
         tabs={[
-          { id: "theme", label: "Theme Palette" },
+          { id: "billing", label: "Billing Design Studio (GST / Non-GST)" },
+          { id: "theme", label: "App Theme Palette" },
           { id: "smtp", label: "Multi-Level SMTP" },
-          { id: "billing", label: "Billing Design Studio" },
+          { id: "masters", label: `Units & Client Portal (${units.length})` },
         ]}
       />
+
+      {tab === "billing" && <BillingStudioTab />}
 
       {tab === "theme" && (
         <Card>
@@ -216,44 +227,43 @@ export function SettingsIndex() {
           </div>
         </div>
       )}
-
-      {tab === "billing" && (
-        <div className="space-y-3">
-          {billingProfiles.map((p) => (
-            <Card key={String(p.id)}>
-              <CardHeader>
-                <div>
-                  <CardTitle className="inline-flex items-center gap-1.5"><Receipt size={15} /> {String(p.profileName)}</CardTitle>
-                  <CardDescription>
-                    GST Prefix: {String(p.gstInvoicePrefix)} ({String(p.gstLayoutStyle)}) • Non-GST Prefix: {String(p.nonGstInvoicePrefix)} ({String(p.nonGstLayoutStyle)})
-                  </CardDescription>
-                </div>
-              </CardHeader>
-              <CardContent className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-                {["invoiceLogoUrl", "gstPaymentQrUrl", "nonGstPaymentQrUrl", "signatureImageUrl", "companyStampUrl"].map((field) => (
-                  <div key={field} className="border border-border rounded-sm p-2.5 space-y-2 bg-muted/20">
-                    <p className="text-[11px] font-bold text-foreground truncate">{field.replace("Url", "")}</p>
-                    {p[field] ? (
-                      <img src={resolveUploadUrl(String(p[field]))} alt={field} className="h-16 w-full object-contain bg-white border border-border rounded-sm" />
-                    ) : (
-                      <div className="h-16 flex items-center justify-center text-[10px] text-muted-foreground bg-surface border border-dashed border-border rounded-sm">
-                        Not uploaded
-                      </div>
-                    )}
-                    <label className="inline-flex items-center justify-center gap-1 w-full h-7 text-[11px] font-semibold border border-border rounded-sm bg-surface hover:bg-surface-hover cursor-pointer">
-                      <Upload size={11} /> Upload
-                      <input
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={(e) => uploadBillingAsset(String(p.id), field, e.target.files?.[0])}
-                      />
-                    </label>
+      {tab === "masters" && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <Card>
+            <CardHeader>
+              <CardTitle className="inline-flex items-center gap-1.5"><Ruler size={15} /> Billing Unit Master ({units.length})</CardTitle>
+              <CardDescription>Units available in Invoice line items (e.g., Project, Monthly, Weekly, Nos).</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div className="flex gap-2">
+                <Input value={unitName} onChange={(e) => setUnitName(e.target.value)} placeholder="Unit Name (e.g. Retainer)" />
+                <Input value={unitCode} onChange={(e) => setUnitCode(e.target.value)} placeholder="CODE" className="w-24 uppercase" />
+                <Button size="sm" disabled={!unitName.trim() || !unitCode.trim()} onClick={async () => { try { await apiClient.post("/api/org/units", { name: unitName.trim(), code: unitCode.trim() }); qc.invalidateQueries({ queryKey: ["org-units"] }); setUnitName(""); setUnitCode(""); toast.success("Unit added"); } catch (e) { toast.error(e instanceof Error ? e.message : "Failed"); } }}><Plus size={13} /> Add</Button>
+              </div>
+              <div className="divide-y divide-border/70 text-xs">
+                {units.map((u) => (
+                  <div key={u.id} className="py-2 flex items-center justify-between">
+                    <span><strong>{u.name}</strong> <span className="font-mono text-muted-foreground">({u.code})</span></span>
+                    <Button size="icon" variant="ghost" className="h-7 w-7 text-danger" onClick={async () => { await apiClient.delete(`/api/org/units/${u.id}`); qc.invalidateQueries({ queryKey: ["org-units"] }); toast.success("Unit removed"); }}><Trash2 size={13} /></Button>
                   </div>
                 ))}
-              </CardContent>
-            </Card>
-          ))}
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="inline-flex items-center gap-1.5"><Lock size={15} /> Exclusive Client Private Leads Rule</CardTitle>
+              <CardDescription>Auto-unlock the private Client Leads CRM when a client purchases a Digital Marketing package of at least this many months.</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div>
+                <Label>Minimum Digital Marketing Package Duration (Months)</Label>
+                <Input type="number" min={1} max={60} value={minDmMonths} onChange={(e) => setMinDmMonths(Math.max(1, Number(e.target.value) || 1))} className="w-40" />
+              </div>
+              <Button size="sm" onClick={async () => { try { await apiClient.put("/api/org/settings", { clientLeadsMinDmMonths: minDmMonths }); qc.invalidateQueries({ queryKey: ["org-gen-settings"] }); toast.success(`Threshold set to ${minDmMonths} DM months`); } catch (e) { toast.error(e instanceof Error ? e.message : "Failed"); } }}>Save Threshold</Button>
+            </CardContent>
+          </Card>
         </div>
       )}
     </div>

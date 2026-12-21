@@ -4,13 +4,15 @@ import { LegalComplianceStatus, ReminderChannel, ReminderType, RenewalFrequency 
 import { asyncHandler } from "../../shared/asyncHandler";
 import { sendSuccess } from "../../shared/response";
 import { AppError } from "../../shared/errors";
-import { addCycles, getFinancialYear } from "../../shared/date";
+import { addCycles, getFinancialYear, parseFinancialYearRange } from "../../shared/date";
 import { nextDocumentNumber } from "../../shared/finance";
 import { requireAuth, requireAdminOrSuperAdmin } from "../../shared/middleware/auth";
 import { requirePermission } from "../../shared/middleware/rbac";
+import { assertBranchAccess, buildBranchScopeWhere } from "../../shared/middleware/branchScope";
 import { validateBody } from "../../shared/middleware/validate";
 import { upsertReminderTracker } from "../../core/reminders/reminder.service";
 import { createUploader, toPublicUploadUrl } from "../../shared/middleware/upload";
+import { softDeleteEntity } from "../../core/audit-files/recycleBin.service";
 
 const router = Router();
 const legalUpload = createUploader("legal");
@@ -31,12 +33,14 @@ router.post("/categories", requireAdminOrSuperAdmin, validateBody(z.object({
 }));
 
 router.get("/records", requirePermission("LEGAL_SERVICES", "canView", { allowClientPortal: true }), asyncHandler(async (req, res) => {
+  const branchWhere = req.user!.linkedClientId ? {} : await buildBranchScopeWhere(req);
   const where = {
     deletedAt: null,
+    ...branchWhere,
     ...(req.user!.linkedClientId ? { clientId: req.user!.linkedClientId, clientPortalVisible: true } : {}),
     ...(req.query.clientId ? { clientId: String(req.query.clientId) } : {}),
-    ...(req.query.branchId ? { branchId: String(req.query.branchId) } : {}),
     ...(req.query.status ? { status: String(req.query.status) as LegalComplianceStatus } : {}),
+    ...(parseFinancialYearRange(req.query.financialYear ? String(req.query.financialYear) : null) ? { dueOrExpiryDate: parseFinancialYearRange(String(req.query.financialYear))! } : {}),
   };
   return sendSuccess(res, await req.tenantDb.legalComplianceRecord.findMany({
     where,
@@ -76,6 +80,7 @@ router.post("/records", requireAdminOrSuperAdmin, validateBody(z.object({
   remarks: z.string().optional(),
 })), asyncHandler(async (req, res) => {
   const b = req.body;
+  await assertBranchAccess(req, b.branchId, b.subBranchId);
   const recordCode = await nextDocumentNumber(req.tenantDb, { docType: "LEGAL", prefix: "LGL", financialYear: getFinancialYear(), branchId: b.branchId });
 
   const record = await req.tenantDb.legalComplianceRecord.create({
@@ -164,6 +169,56 @@ router.post("/records/:id/renew", requireAdminOrSuperAdmin, legalUpload.single("
   }
 
   return sendSuccess(res, result, "Renewal/filing logged & next reminder scheduled");
+}));
+
+router.patch("/records/:id", requirePermission("LEGAL_SERVICES", "canEdit"), validateBody(z.object({
+  title: z.string().min(2).optional(),
+  authorityName: z.string().optional().nullable(),
+  registrationOrFileNo: z.string().optional().nullable(),
+  dueOrExpiryDate: z.string().optional(),
+  renewalFrequency: z.nativeEnum(RenewalFrequency).optional(),
+  status: z.nativeEnum(LegalComplianceStatus).optional(),
+  assignedToUserId: z.string().uuid().optional().nullable(),
+  remarks: z.string().optional().nullable(),
+})), asyncHandler(async (req, res) => {
+  const existing = await req.tenantDb.legalComplianceRecord.findUnique({ where: { id: req.params.id } });
+  if (!existing || existing.deletedAt) throw new AppError(404, "Compliance record not found");
+  await assertBranchAccess(req, existing.branchId, existing.subBranchId);
+
+  const { dueOrExpiryDate, ...rest } = req.body;
+  const updated = await req.tenantDb.legalComplianceRecord.update({
+    where: { id: existing.id },
+    data: { ...rest, ...(dueOrExpiryDate ? { dueOrExpiryDate: new Date(dueOrExpiryDate) } : {}) },
+  });
+
+  if (updated.reminderEnabled && updated.dueOrExpiryDate) {
+    await upsertReminderTracker(req.tenantDb, {
+      reminderType: ReminderType.LEGAL_COMPLIANCE_EXPIRY,
+      entityType: "LegalComplianceRecord",
+      entityId: updated.id,
+      branchId: updated.branchId,
+      subBranchId: updated.subBranchId,
+      ownerUserId: updated.assignedToUserId,
+      title: `${updated.title} (${updated.recordCode})`,
+      targetDate: updated.dueOrExpiryDate,
+      channels: [ReminderChannel.EMAIL, ReminderChannel.IN_APP],
+      scheduleOffsets: Array.isArray(updated.reminderOffsetsJson) ? (updated.reminderOffsetsJson as number[]) : [30, 15, 7, 1, 0],
+      overdueRepeatDays: updated.overdueRepeatDays ?? 3,
+    });
+  }
+  return sendSuccess(res, updated, "Legal compliance record updated");
+}));
+
+router.delete("/records/:id", requireAdminOrSuperAdmin, asyncHandler(async (req, res) => {
+  const existing = await req.tenantDb.legalComplianceRecord.findUnique({ where: { id: req.params.id } });
+  if (!existing || existing.deletedAt) throw new AppError(404, "Compliance record not found");
+  await assertBranchAccess(req, existing.branchId, existing.subBranchId);
+  await req.tenantDb.reminderTracker.updateMany({ where: { entityType: "LegalComplianceRecord", entityId: existing.id, status: "ACTIVE" }, data: { status: "EXPIRED" } });
+  return sendSuccess(
+    res,
+    await softDeleteEntity(req.tenantDb, { moduleCode: "LEGAL_SERVICES", entityType: "LegalComplianceRecord", entityId: existing.id, displayTitle: `${existing.recordCode} — ${existing.title}`, deletedById: req.user!.sub }),
+    "Legal record moved to Recycle Bin"
+  );
 }));
 
 export default router;

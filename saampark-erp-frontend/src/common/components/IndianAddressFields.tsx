@@ -33,10 +33,11 @@ export function IndianAddressFields<T extends FieldValues>({
   isReadOnly = false,
   requiredAddress = false,
 }: IndianAddressFieldsProps<T>) {
-  const { lookup, loading, error, postOffices } = usePincodeLookup();
+  const { lookup, loading, error, postOffices, policeStations } = usePincodeLookup();
 
   const pincodeVal = String(watch("pincode" as Path<T>) ?? "");
   const postOfficeVal = String(watch("postOffice" as Path<T>) ?? "");
+  const policeStationVal = String(watch("policeStation" as Path<T>) ?? "");
   const stateVal = String(watch("state" as Path<T>) ?? "");
   const stateCodeVal = hasStateCodeField ? String(watch("stateCode" as Path<T>) ?? "") : "";
 
@@ -45,6 +46,10 @@ export function IndianAddressFields<T extends FieldValues>({
       const result = await lookup(pin);
       if (!result) return;
       setValue("city" as Path<T>, result.city as never, { shouldValidate: true });
+      const firstPs = result.policeStation || (result.postOffices[0]?.block && result.postOffices[0].block !== "NA" ? result.postOffices[0].block : result.city);
+      if (firstPs) {
+        setValue("policeStation" as Path<T>, firstPs as never, { shouldValidate: true });
+      }
       setValue("district" as Path<T>, result.district as never, { shouldValidate: true });
       setValue("state" as Path<T>, result.state as never, { shouldValidate: true });
       if (hasStateCodeField && result.stateCode) {
@@ -78,10 +83,15 @@ export function IndianAddressFields<T extends FieldValues>({
         value: po.name,
         label: po.name,
         badge: po.branchType,
-        subtitle: `${po.block !== "NA" ? po.block + ", " : ""}${po.district}`,
+        subtitle: `PS/Block: ${po.policeStation || (po.block !== "NA" ? po.block : po.district)} • ${po.district}`,
       })),
     [postOffices]
   );
+
+  const policeStationOptions = React.useMemo(() => {
+    const uniq = Array.from(new Set([...policeStations, ...(policeStationVal ? [policeStationVal] : [])])).filter(Boolean);
+    return uniq.map((ps) => ({ value: ps, label: ps, badge: "Block / PS" }));
+  }, [policeStations, policeStationVal]);
 
   const addrErr = (errors as Record<string, { message?: string }> | undefined)?.[addressFieldName as string]?.message;
   const stateErr = (errors as Record<string, { message?: string }> | undefined)?.state?.message;
@@ -124,7 +134,17 @@ export function IndianAddressFields<T extends FieldValues>({
             <SearchableSelect
               options={postOfficeOptions}
               value={postOfficeVal}
-              onChange={(val) => setValue("postOffice" as Path<T>, val as never, { shouldValidate: true })}
+              onChange={(val) => {
+                setValue("postOffice" as Path<T>, val as never, { shouldValidate: true });
+                const matchedPo = postOffices.find((p) => p.name === val);
+                if (matchedPo) {
+                  const ps = matchedPo.policeStation || (matchedPo.block && matchedPo.block !== "NA" ? matchedPo.block : matchedPo.district);
+                  if (ps) setValue("policeStation" as Path<T>, ps as never, { shouldValidate: true });
+                  if (matchedPo.block && matchedPo.block !== "NA") {
+                    setValue("city" as Path<T>, matchedPo.block as never, { shouldValidate: true });
+                  }
+                }
+              }}
               placeholder="Select Post Office..."
               searchPlaceholder="Search post office..."
             />
@@ -133,10 +153,20 @@ export function IndianAddressFields<T extends FieldValues>({
           )}
         </div>
 
-        {/* 3. Police Station */}
+        {/* 3. Police Station / Block (Dropdown from India Post API like Post Office!) */}
         <div>
-          <Label>Police Station</Label>
-          <Input {...register("policeStation" as Path<T>)} disabled={isReadOnly} placeholder="e.g. Shibpur" />
+          <Label>Police Station / Block</Label>
+          {policeStationOptions.length > 0 && !isReadOnly ? (
+            <SearchableSelect
+              options={policeStationOptions}
+              value={policeStationVal}
+              onChange={(val) => setValue("policeStation" as Path<T>, val as never, { shouldValidate: true })}
+              placeholder="Select Police Station / Block..."
+              searchPlaceholder="Search police station / block..."
+            />
+          ) : (
+            <Input {...register("policeStation" as Path<T>)} disabled={isReadOnly} placeholder="Auto-filled from pincode" />
+          )}
         </div>
 
         {/* 4. City / Block */}

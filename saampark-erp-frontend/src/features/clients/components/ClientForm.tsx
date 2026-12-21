@@ -8,13 +8,16 @@ import { toast } from "sonner";
 import { apiClient } from "@/common/utility/apiClient";
 import { AppPopup } from "@/common/components/AppPopup";
 import { LoadOverlay } from "@/common/components/LoadOverlay";
+import { DuplicateWarningBanner } from "@/common/components/DuplicateWarningBanner";
 import { SectionHeading } from "@/common/components/SectionHeading";
 import { FormSearchableSelect } from "@/common/components/FormSearchableSelect";
 import { IndianAddressFields } from "@/common/components/IndianAddressFields";
 import { Button } from "@/common/components/ui/button";
 import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
+import { Loader2, Search } from "lucide-react";
 import { parseGstinMeta } from "@/common/constants/indianStates";
+import { useGstinLookup } from "@/common/hooks/useGstinLookup";
 import { SHORTCUTS } from "@/common/constants/shortcuts";
 import type { OperationMode } from "@/common/constants/types";
 import { useKeyboardShortcuts } from "@/common/hooks/useKeyboardShortcuts";
@@ -36,7 +39,9 @@ export function ClientForm({
 }) {
   const formRef = React.useRef<HTMLFormElement>(null);
   const activeBranchId = useTenantStore((s) => s.activeBranchId);
+  const activeSubBranchId = useTenantStore((s) => s.activeSubBranchId);
   const createMut = useCreateClient();
+  const { lookup: lookupGstin, loading: gstLoading } = useGstinLookup();
   const updateMut = useUpdateClient();
 
   const isAdd = mode === "Add";
@@ -46,7 +51,7 @@ export function ClientForm({
   const { data: branches = [] } = useQuery({
     queryKey: ["topbar-branches"],
     enabled: visible,
-    queryFn: async () => (await apiClient.get<Array<{ id: string; name: string; branchCode: string }>>("/api/org/branches")).data,
+    queryFn: async () => (await apiClient.get<Array<{ id: string; name: string; branchCode: string; subBranches?: Array<{ id: string; name: string; subBranchCode: string }> }>>("/api/org/branches")).data,
   });
   const { data: users = [] } = useQuery({
     queryKey: ["rbac-users"],
@@ -65,7 +70,7 @@ export function ClientForm({
   React.useEffect(() => {
     if (!visible) return;
     if (isAdd || !record) {
-      reset({ ...clientFormDefaults, branchId: activeBranchId || branches[0]?.id || "" });
+      reset({ ...clientFormDefaults, branchId: activeBranchId || branches[0]?.id || "", subBranchId: activeSubBranchId || "" });
       return;
     }
     reset({
@@ -75,6 +80,10 @@ export function ClientForm({
       clientGroup: record.clientGroup ?? "",
       companyName: record.companyName,
       primaryContact: record.primaryContact,
+      designation: record.designation ?? "",
+      proprietorName: record.proprietorName ?? "",
+      dateOfBirth: record.dateOfBirth ? String(record.dateOfBirth).slice(0, 10) : "",
+      hasPrivateLeadsAccess: Boolean(record.hasPrivateLeadsAccess),
       phone: record.phone,
       whatsappPhone: record.whatsappPhone ?? "",
       email: record.email ?? "",
@@ -95,10 +104,32 @@ export function ClientForm({
     });
   }, [visible, isAdd, record, activeBranchId, branches, reset]);
 
-  // Pro UX: Entering a 15-char GSTIN automatically fills PAN and aligns State Name + GST Code!
-  const handleGstinBlur = () => {
-    if (isReadOnly || !gstinVal) return;
-    const meta = parseGstinMeta(gstinVal);
+  // Entering a 15-char GSTIN validates checksum & calls GSTIN lookup API to auto-fill Company, Proprietor, PAN, Address & State!
+  const handleGstinLookup = async (showHint = false) => {
+    if (isReadOnly || !gstinVal || gstinVal.trim().length !== 15) return;
+    const upper = gstinVal.trim().toUpperCase();
+    setValue("gstin", upper);
+    const res = await lookupGstin(upper);
+    if (res) {
+      if (res.pan) setValue("pan", res.pan);
+      if (res.state) setValue("state", res.state, { shouldValidate: true });
+      if (res.stateCode) setValue("stateCode", res.stateCode, { shouldValidate: true });
+      if (res.entityType) setValue("entityType", res.entityType);
+      if (res.tradeName && !watch("companyName")) setValue("companyName", res.tradeName);
+      if (res.proprietorName && !watch("proprietorName")) setValue("proprietorName", res.proprietorName);
+      if (res.address && !watch("billingAddress")) setValue("billingAddress", res.address);
+      if (res.pincode) setValue("pincode", res.pincode);
+      if (res.city) setValue("city", res.city);
+      if (res.district) setValue("district", res.district);
+      toast.success(
+        res.source.startsWith("LIVE_")
+          ? `GSTIN Verified (${res.gstStatus || "Active"}) — Auto-filled ${res.tradeName || res.legalName}!`
+          : `GSTIN ${res.checksumValid ? "Valid" : "Parsed"}: PAN ${res.pan}, ${res.state || res.stateCode} (${res.constitutionOfBusiness})`
+      );
+      if (showHint && res.liveLookupHint) toast.info(res.liveLookupHint);
+      return;
+    }
+    const meta = parseGstinMeta(upper);
     if (meta.pan && !watch("pan")) setValue("pan", meta.pan);
     if (meta.stateName && meta.stateCode) {
       setValue("state", meta.stateName, { shouldValidate: true });
@@ -150,11 +181,22 @@ export function ClientForm({
       <form ref={formRef} onSubmit={handleSubmit(onSubmit)} className="relative space-y-4">
         <LoadOverlay visible={isSubmitting} />
 
+        {!isReadOnly && <DuplicateWarningBanner phone={watch("phone")} gstin={watch("gstin")} email={watch("email")} excludeId={record?.id} />}
         <SectionHeading title="Client Identity & Tax Info" />
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div>
             <Label required>Servicing Branch</Label>
             <FormSearchableSelect name="branchId" control={control} options={branchOptions} isDisabled={isReadOnly} placeholder="Search branch..." />
+          </div>
+          <div>
+            <Label>Sub-Branch (Optional)</Label>
+            <FormSearchableSelect
+              name="subBranchId"
+              control={control}
+              isDisabled={isReadOnly}
+              options={(branches.find((b) => b.id === watch("branchId"))?.subBranches ?? []).map((sb) => ({ value: sb.id, label: sb.name, badge: sb.subBranchCode }))}
+              placeholder="Entire branch..."
+            />
           </div>
           <div>
             <Label>Entity Type</Label>
@@ -170,6 +212,18 @@ export function ClientForm({
             <Input {...register("primaryContact")} disabled={isReadOnly} placeholder="Subhankar Roy" />
           </div>
           <div>
+            <Label>Contact Designation</Label>
+            <Input {...register("designation")} disabled={isReadOnly} placeholder="Managing Director / Manager" />
+          </div>
+          <div>
+            <Label>Proprietor / Owner Name</Label>
+            <Input {...register("proprietorName")} disabled={isReadOnly} placeholder="Owner / Proprietor Name" />
+          </div>
+          <div>
+            <Label>Client Date of Birth (Auto Birthday Wish)</Label>
+            <Input type="date" {...register("dateOfBirth")} disabled={isReadOnly} />
+          </div>
+          <div>
             <Label required>Phone</Label>
             <Input {...register("phone")} disabled={isReadOnly} placeholder="+919830099887" />
           </div>
@@ -182,8 +236,15 @@ export function ClientForm({
             <Input type="email" {...register("email")} disabled={isReadOnly} placeholder="accounts@client.com" />
           </div>
           <div>
-            <Label>GSTIN (Auto-fills PAN &amp; State)</Label>
-            <Input {...register("gstin")} onBlur={handleGstinBlur} disabled={isReadOnly} placeholder="19ABCDE1234F1Z5" className="uppercase font-mono" />
+            <Label>GSTIN (Auto-fills Details via GST API)</Label>
+            <div className="flex gap-1.5">
+              <Input {...register("gstin")} onBlur={() => void handleGstinLookup(false)} disabled={isReadOnly} maxLength={15} placeholder="19ABCDE1234F1Z5" className="uppercase font-mono" />
+              {!isReadOnly && (
+                <Button variant="secondary" size="icon" title="Lookup GSTIN details" disabled={gstLoading || gstinVal.trim().length !== 15} onClick={() => void handleGstinLookup(true)}>
+                  {gstLoading ? <Loader2 size={13} className="animate-spin text-primary" /> : <Search size={13} />}
+                </Button>
+              )}
+            </div>
           </div>
           <div>
             <Label>PAN</Label>
@@ -193,6 +254,10 @@ export function ClientForm({
             <Label>Client Group / Tier</Label>
             <Input {...register("clientGroup")} disabled={isReadOnly} placeholder="VIP / Corporate / Retail" />
           </div>
+          <label className="sm:col-span-2 lg:col-span-4 inline-flex items-center gap-2 text-xs font-semibold cursor-pointer pt-1">
+            <input type="checkbox" {...register("hasPrivateLeadsAccess")} disabled={isReadOnly} className="accent-primary" />
+            <span>Grant Exclusive Private Client Leads CRM Access (Also auto-unlocks by Digital Marketing package months)</span>
+          </label>
         </div>
 
         <SectionHeading title="Billing Address (India Post API Pincode Lookup)" />

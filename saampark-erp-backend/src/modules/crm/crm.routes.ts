@@ -4,12 +4,15 @@ import { CrmEntityType, EmailPurpose, LeadStatus } from "@prisma/client";
 import { asyncHandler } from "../../shared/asyncHandler";
 import { sendSuccess } from "../../shared/response";
 import { AppError } from "../../shared/errors";
-import { generateNumericOtp, sha256Hex } from "../../shared/crypto";
+import { generateNumericOtp, generatePortalPassword, hashPassword, sha256Hex } from "../../shared/crypto";
+import { env } from "../../config/env";
 import { dispatchTenantEmail } from "../../shared/mailer";
 import { nextDocumentNumber } from "../../shared/finance";
-import { getFinancialYear } from "../../shared/date";
+import { getFinancialYear, parseFinancialYearRange, startOfDayUtc } from "../../shared/date";
+import { dispatchMultiChannelMessage } from "../../shared/comms";
 import { requireAuth, requireAdminOrSuperAdmin } from "../../shared/middleware/auth";
 import { requirePermission } from "../../shared/middleware/rbac";
+import { assertBranchAccess, buildBranchScopeWhere } from "../../shared/middleware/branchScope";
 import { validateBody } from "../../shared/middleware/validate";
 import { logActivity } from "../../core/audit-files/activity.service";
 import { softDeleteEntity } from "../../core/audit-files/recycleBin.service";
@@ -18,6 +21,46 @@ const router = Router();
 router.use(requireAuth);
 
 // --- Tags ---
+router.get("/duplicates", asyncHandler(async (req, res) => {
+  const phone = req.query.phone ? String(req.query.phone).replace(/\D/g, "").slice(-10) : "";
+  const gstin = req.query.gstin ? String(req.query.gstin).trim().toUpperCase() : "";
+  const email = req.query.email ? String(req.query.email).trim().toLowerCase() : "";
+  const excludeId = req.query.excludeId ? String(req.query.excludeId) : "";
+
+  if (phone.length < 7 && gstin.length < 10 && !email.includes("@")) {
+    return sendSuccess(res, { leads: [], clients: [] });
+  }
+
+  const leadOr: Array<Record<string, unknown>> = [];
+  const clientOr: Array<Record<string, unknown>> = [];
+  if (phone.length >= 7) {
+    leadOr.push({ phone: { contains: phone } }, { whatsappPhone: { contains: phone } });
+    clientOr.push({ phone: { contains: phone } }, { whatsappPhone: { contains: phone } });
+  }
+  if (gstin.length >= 10) {
+    leadOr.push({ gstin: { equals: gstin } });
+    clientOr.push({ gstin: { equals: gstin } });
+  }
+  if (email.includes("@")) {
+    leadOr.push({ email: { equals: email } });
+    clientOr.push({ email: { equals: email } });
+  }
+
+  const [leads, clients] = await Promise.all([
+    req.tenantDb.lead.findMany({
+      where: { deletedAt: null, ...(excludeId ? { id: { not: excludeId } } : {}), OR: leadOr },
+      select: { id: true, leadCode: true, businessName: true, phone: true, gstin: true, status: true, owner: { select: { fullName: true } } },
+      take: 5,
+    }),
+    req.tenantDb.client.findMany({
+      where: { deletedAt: null, ...(excludeId ? { id: { not: excludeId } } : {}), OR: clientOr },
+      select: { id: true, clientCode: true, companyName: true, phone: true, gstin: true },
+      take: 5,
+    }),
+  ]);
+  return sendSuccess(res, { leads, clients });
+}));
+
 router.get("/tags", asyncHandler(async (req, res) => {
   return sendSuccess(res, await req.tenantDb.crmTag.findMany({ orderBy: { name: "asc" } }));
 }));
@@ -32,28 +75,50 @@ router.post("/tags", requireAdminOrSuperAdmin, validateBody(z.object({
 
 // --- Leads ---
 router.get("/leads", requirePermission("LEADS", "canView"), asyncHandler(async (req, res) => {
+  const branchWhere = await buildBranchScopeWhere(req);
+  const fyRange = parseFinancialYearRange(req.query.financialYear ? String(req.query.financialYear) : null);
+  const todayUtc = startOfDayUtc(new Date());
+  await req.tenantDb.lead.updateMany({
+    where: {
+      deletedAt: null,
+      isLocked: false,
+      status: { notIn: ["WON", "LOST"] },
+      reminderDate: { lt: todayUtc },
+      OR: [{ unlockedAt: null }, { unlockedAt: { lt: todayUtc } }],
+    },
+    data: { isLocked: true, lockedReason: "Overdue: Follow-up date exceeded.", lockedAt: new Date() },
+  });
   const rows = await req.tenantDb.lead.findMany({
     where: {
       deletedAt: null,
-      ...(req.query.branchId ? { branchId: String(req.query.branchId) } : {}),
+      ...branchWhere,
       ...(req.query.status ? { status: String(req.query.status) as LeadStatus } : {}),
+      ...(req.query.source ? { source: String(req.query.source) } : {}),
+      ...(req.query.ownerId ? { ownerId: String(req.query.ownerId) } : {}),
+      ...(fyRange ? { createdAt: { gte: fyRange.gte, lte: fyRange.lte } } : {}),
       ...(req.query.search
         ? {
             OR: [
               { businessName: { contains: String(req.query.search) } },
+              { primaryContact: { contains: String(req.query.search) } },
               { phone: { contains: String(req.query.search) } },
+              { secondaryPhone: { contains: String(req.query.search) } },
+              { email: { contains: String(req.query.search) } },
               { leadCode: { contains: String(req.query.search) } },
             ],
           }
         : {}),
     },
     include: {
+      branch: { select: { id: true, name: true, branchCode: true } },
+      subBranch: { select: { id: true, name: true, subBranchCode: true } },
+      interestedCat: { select: { id: true, name: true } },
       tags: { include: { tag: true } },
-      telecaller: { select: { id: true, fullName: true } },
-      owner: { select: { id: true, fullName: true } },
-      assignedTo: { select: { id: true, fullName: true } },
+      telecaller: { select: { id: true, fullName: true, avatarUrl: true } },
+      owner: { select: { id: true, fullName: true, avatarUrl: true } },
+      assignedTo: { select: { id: true, fullName: true, avatarUrl: true } },
       referredByUser: { select: { id: true, fullName: true } },
-      stageHistory: { orderBy: { changedAt: "asc" } },
+      stageHistory: { include: { changedBy: { select: { id: true, fullName: true, avatarUrl: true } } }, orderBy: { changedAt: "asc" } },
     },
     orderBy: { createdAt: "desc" },
   });
@@ -74,6 +139,7 @@ router.get("/leads/:id", asyncHandler(async (req, res) => {
     },
   });
   if (!lead || lead.deletedAt) throw new AppError(404, "Lead not found");
+  await assertBranchAccess(req, lead.branchId, lead.subBranchId);
   return sendSuccess(res, lead);
 }));
 
@@ -116,6 +182,7 @@ router.post("/leads", requirePermission("LEADS", "canCreate"), validateBody(z.ob
   tagIds: z.array(z.string().uuid()).optional(),
 })), asyncHandler(async (req, res) => {
   const { tagIds, reminderDate, ...data } = req.body;
+  await assertBranchAccess(req, data.branchId, data.subBranchId);
   const leadCode = await nextDocumentNumber(req.tenantDb, { docType: "LEAD", prefix: "LD", financialYear: getFinancialYear(), branchId: data.branchId });
 
   const lead = await req.tenantDb.$transaction(async (tx) => {
@@ -199,7 +266,10 @@ router.post("/leads/:id/stage", requirePermission("LEADS", "canEdit"), validateB
 })), asyncHandler(async (req, res) => {
   const lead = await req.tenantDb.lead.findUnique({ where: { id: req.params.id } });
   if (!lead || lead.deletedAt) throw new AppError(404, "Lead not found");
-  if (lead.isLocked) throw new AppError(403, `Lead is locked: ${lead.lockedReason || "Unlock required"}`, "LEAD_LOCKED");
+  const isSuperOrAdmin = Boolean(req.user!.isSuperAdmin || req.user!.activeRoleSlug === "super-admin");
+  if (lead.isLocked && !isSuperOrAdmin) {
+    throw new AppError(403, `Lead is locked: ${lead.lockedReason || "Unlock required"}`, "LEAD_LOCKED");
+  }
 
   if (req.body.toStatus === LeadStatus.WON) {
     if (!req.body.clientOtp) {
@@ -237,7 +307,9 @@ router.post("/leads/:id/stage", requirePermission("LEADS", "canEdit"), validateB
         status: req.body.toStatus,
         ...(req.body.toStatus === LeadStatus.WON
           ? { isLocked: true, lockedReason: "Won: Verified with client email OTP", lockedById: req.user!.sub, lockedAt: new Date() }
-          : {}),
+          : lead.isLocked && isSuperOrAdmin
+            ? { isLocked: false, lockedReason: null, unlockedById: req.user!.sub, unlockedAt: new Date() }
+            : {}),
       },
     });
     await tx.leadStageHistory.create({
@@ -273,10 +345,62 @@ router.post("/leads/:id/stage", requirePermission("LEADS", "canEdit"), validateB
   return sendSuccess(res, { lead: updated, stageHistory: history }, `Lead moved to ${req.body.toStatus}`);
 }));
 
-router.post("/leads/:id/unlock", requireAdminOrSuperAdmin, validateBody(z.object({ reason: z.string().optional() })), asyncHandler(async (req, res) => {
+router.post("/leads/:id/request-unlock", validateBody(z.object({
+  reason: z.string().min(3),
+})), asyncHandler(async (req, res) => {
+  const lead = await req.tenantDb.lead.findUnique({ where: { id: req.params.id } });
+  if (!lead || lead.deletedAt) throw new AppError(404, "Lead not found");
+  if (!lead.isLocked) throw new AppError(400, "Lead is not locked");
+  const existingPending = await req.tenantDb.approvalRequest.findFirst({
+    where: { entityType: "Lead", entityId: lead.id, actionCode: "LEAD_UNLOCK", status: "PENDING" },
+  });
+  if (existingPending) return sendSuccess(res, existingPending, "Unlock permission request is already pending approval");
+  const approval = await req.tenantDb.approvalRequest.create({
+    data: {
+      actionCode: "LEAD_UNLOCK",
+      entityType: "Lead",
+      entityId: lead.id,
+      requestedById: req.user!.sub,
+      requestSummary: `Unlock overdue lead ${lead.leadCode} (${lead.businessName}): ${req.body.reason}`,
+    },
+  });
+  return sendSuccess(res, approval, "Unlock permission requested — queued in Approvals", 201);
+}));
+
+router.post("/leads/:id/lock", requireAdminOrSuperAdmin, validateBody(z.object({ reason: z.string().optional() })), asyncHandler(async (req, res) => {
   const lead = await req.tenantDb.lead.update({
     where: { id: req.params.id },
-    data: { isLocked: false, lockedReason: null, unlockedById: req.user!.sub, unlockedAt: new Date() },
+    data: { isLocked: true, lockedReason: req.body.reason || "Locked by Admin", lockedById: req.user!.sub, lockedAt: new Date() },
+  });
+  return sendSuccess(res, lead, "Lead locked");
+}));
+
+router.post("/leads/:id/unlock", requireAdminOrSuperAdmin, validateBody(z.object({
+  reason: z.string().optional(),
+  nextReminderDate: z.string().optional().nullable(),
+})), asyncHandler(async (req, res) => {
+  const existing = await req.tenantDb.lead.findUnique({ where: { id: req.params.id } });
+  if (!existing || existing.deletedAt) throw new AppError(404, "Lead not found");
+  const todayUtc = startOfDayUtc(new Date());
+  const nextRem = req.body.nextReminderDate
+    ? new Date(req.body.nextReminderDate)
+    : existing.reminderDate && existing.reminderDate < todayUtc
+      ? todayUtc
+      : existing.reminderDate;
+
+  const lead = await req.tenantDb.lead.update({
+    where: { id: req.params.id },
+    data: {
+      isLocked: false,
+      lockedReason: null,
+      unlockedById: req.user!.sub,
+      unlockedAt: new Date(),
+      ...(nextRem ? { reminderDate: nextRem } : {}),
+    },
+  });
+  await req.tenantDb.approvalRequest.updateMany({
+    where: { entityType: "Lead", entityId: lead.id, actionCode: "LEAD_UNLOCK", status: "PENDING" },
+    data: { status: "APPROVED", reviewedById: req.user!.sub, reviewedAt: new Date(), reviewerRemarks: req.body.reason || "Direct unlock" },
   });
   await logActivity(req.tenantDb, {
     userId: req.user!.sub,
@@ -284,14 +408,15 @@ router.post("/leads/:id/unlock", requireAdminOrSuperAdmin, validateBody(z.object
     action: "UNLOCK",
     entityType: "Lead",
     entityId: lead.id,
-    description: `Unlocked lead ${lead.leadCode}: ${req.body.reason || "Admin override"}`,
+    description: `Unlocked lead ${lead.leadCode}: ${req.body.reason || "SuperAdmin/Admin unlock"}`,
   });
   return sendSuccess(res, lead, "Lead unlocked");
 }));
 
 router.post("/leads/:id/convert", requireAdminOrSuperAdmin, asyncHandler(async (req, res) => {
   const lead = await req.tenantDb.lead.findUnique({ where: { id: req.params.id } });
-  if (!lead) throw new AppError(404, "Lead not found");
+  if (!lead || lead.deletedAt) throw new AppError(404, "Lead not found");
+  await assertBranchAccess(req, lead.branchId, lead.subBranchId);
   if (lead.convertedClientId) throw new AppError(400, "Lead already converted to client");
 
   const clientCode = await nextDocumentNumber(req.tenantDb, { docType: "CLIENT", prefix: "CL", financialYear: getFinancialYear(), branchId: lead.branchId });
@@ -326,9 +451,28 @@ router.post("/leads/:id/convert", requireAdminOrSuperAdmin, asyncHandler(async (
       },
     });
     await tx.lead.update({ where: { id: lead.id }, data: { convertedClientId: c.id } });
+    // Close Lead -> Client -> Quotation & Field Visit circle so existing lead quotes become billable immediately!
+    await tx.quotation.updateMany({
+      where: { leadId: lead.id, clientId: null },
+      data: { clientId: c.id },
+    });
+    await tx.clientVisit.updateMany({
+      where: { leadId: lead.id, clientId: null },
+      data: { clientId: c.id },
+    });
     return c;
   });
-  return sendSuccess(res, client, "Lead converted to client", 201);
+  const settings = await req.tenantDb.companyGeneralSetting.findFirst();
+  const coName = settings?.companyName || "Saampark";
+  void dispatchMultiChannelMessage(req.tenantDb, {
+    branchId: client.branchId, subBranchId: client.subBranchId, purpose: EmailPurpose.DEFAULT,
+    toEmail: client.email, toPhone: client.whatsappPhone || client.phone, recipientName: client.primaryContact,
+    subject: `Welcome to ${coName} — Account Activated (${client.clientCode})`,
+    htmlBody: `<p>Dear ${client.primaryContact},</p><p>Welcome to <strong>${coName}</strong>! Your organization <strong>${client.companyName}</strong> has been onboarded with Client Code <b>${client.clientCode}</b>.</p>`,
+    textBody: `Welcome to ${coName}, ${client.primaryContact}! Your client account for ${client.companyName} (${client.clientCode}) is now active.`,
+    templateCode: "CLIENT_WELCOME", entityType: "Client", entityId: client.id, sentByUserId: req.user!.sub,
+  });
+  return sendSuccess(res, client, "Lead converted to client, quotations synced & welcome sent", 201);
 }));
 
 router.patch("/leads/:id", requirePermission("LEADS", "canEdit"), validateBody(z.object({
@@ -338,6 +482,7 @@ router.patch("/leads/:id", requirePermission("LEADS", "canEdit"), validateBody(z
   primaryContact: z.string().min(1).optional(),
   secondaryContact: z.string().optional().nullable(),
   phone: z.string().min(6).optional(),
+  secondaryPhone: z.string().optional().nullable(),
   whatsappPhone: z.string().optional().nullable(),
   email: z.string().email().optional().nullable(),
   website: z.string().optional().nullable(),
@@ -364,6 +509,7 @@ router.patch("/leads/:id", requirePermission("LEADS", "canEdit"), validateBody(z
 })), asyncHandler(async (req, res) => {
   const existing = await req.tenantDb.lead.findUnique({ where: { id: req.params.id } });
   if (!existing || existing.deletedAt) throw new AppError(404, "Lead not found");
+  await assertBranchAccess(req, existing.branchId, existing.subBranchId);
   if (existing.isLocked) throw new AppError(403, `Lead is locked: ${existing.lockedReason || "Unlock required"}`, "LEAD_LOCKED");
   const { reminderDate, tagIds, ...rest } = req.body;
   const updated = await req.tenantDb.lead.update({
@@ -391,10 +537,11 @@ router.delete("/leads/:id", requireAdminOrSuperAdmin, asyncHandler(async (req, r
 
 // --- Clients ---
 router.get("/clients", requirePermission("CLIENTS", "canView", { allowClientPortal: true }), asyncHandler(async (req, res) => {
+  const branchWhere = req.user!.linkedClientId ? {} : await buildBranchScopeWhere(req);
   const where = {
     deletedAt: null,
     ...(req.user!.linkedClientId ? { id: req.user!.linkedClientId } : {}),
-    ...(req.query.branchId ? { branchId: String(req.query.branchId) } : {}),
+    ...branchWhere,
   };
   return sendSuccess(res, await req.tenantDb.client.findMany({
     where,
@@ -414,6 +561,10 @@ router.post("/clients", requireAdminOrSuperAdmin, validateBody(z.object({
   clientGroup: z.string().optional(),
   companyName: z.string().min(2),
   primaryContact: z.string().min(1),
+  designation: z.string().optional().nullable(),
+  proprietorName: z.string().optional().nullable(),
+  dateOfBirth: z.string().optional().nullable(),
+  hasPrivateLeadsAccess: z.boolean().default(false),
   phone: z.string().min(6),
   whatsappPhone: z.string().optional(),
   email: z.string().email().optional().nullable(),
@@ -432,9 +583,23 @@ router.post("/clients", requireAdminOrSuperAdmin, validateBody(z.object({
   externalReferrerName: z.string().optional(),
   externalReferrerPhone: z.string().optional(),
 })), asyncHandler(async (req, res) => {
+  await assertBranchAccess(req, req.body.branchId, req.body.subBranchId);
   const clientCode = await nextDocumentNumber(req.tenantDb, { docType: "CLIENT", prefix: "CL", financialYear: getFinancialYear(), branchId: req.body.branchId });
-  const client = await req.tenantDb.client.create({ data: { ...req.body, clientCode } });
-  return sendSuccess(res, client, "Client created", 201);
+  const { dateOfBirth, ...restClient } = req.body;
+  const client = await req.tenantDb.client.create({
+    data: { ...restClient, clientCode, ...(dateOfBirth ? { dateOfBirth: new Date(dateOfBirth) } : {}) },
+  });
+  const settings = await req.tenantDb.companyGeneralSetting.findFirst();
+  const coName = settings?.companyName || "Saampark";
+  void dispatchMultiChannelMessage(req.tenantDb, {
+    branchId: client.branchId, subBranchId: client.subBranchId, purpose: EmailPurpose.DEFAULT,
+    toEmail: client.email, toPhone: client.whatsappPhone || client.phone, recipientName: client.primaryContact,
+    subject: `Welcome to ${coName} — Account Activated (${client.clientCode})`,
+    htmlBody: `<p>Dear ${client.primaryContact},</p><p>Welcome to <strong>${coName}</strong>! Your client profile for <strong>${client.companyName}</strong> has been created with Client ID <b>${client.clientCode}</b>.</p>`,
+    textBody: `Welcome to ${coName}, ${client.primaryContact}! Your client account for ${client.companyName} (${client.clientCode}) has been created.`,
+    templateCode: "CLIENT_WELCOME", entityType: "Client", entityId: client.id, sentByUserId: req.user!.sub,
+  });
+  return sendSuccess(res, client, "Client created & welcome message dispatched", 201);
 }));
 
 router.get("/clients/:id", asyncHandler(async (req, res) => {
@@ -444,6 +609,7 @@ router.get("/clients/:id", asyncHandler(async (req, res) => {
   });
   if (!c || c.deletedAt) throw new AppError(404, "Client not found");
   if (req.user!.linkedClientId && req.user!.linkedClientId !== c.id) throw new AppError(403, "Access denied");
+  if (!req.user!.linkedClientId) await assertBranchAccess(req, c.branchId, c.subBranchId);
   return sendSuccess(res, c);
 }));
 
@@ -466,6 +632,10 @@ router.patch("/clients/:id", requireAdminOrSuperAdmin, validateBody(z.object({
   clientGroup: z.string().optional().nullable(),
   companyName: z.string().min(2).optional(),
   primaryContact: z.string().min(1).optional(),
+  designation: z.string().optional().nullable(),
+  proprietorName: z.string().optional().nullable(),
+  dateOfBirth: z.string().optional().nullable(),
+  hasPrivateLeadsAccess: z.boolean().optional(),
   phone: z.string().min(6).optional(),
   whatsappPhone: z.string().optional().nullable(),
   email: z.string().email().optional().nullable(),
@@ -485,7 +655,98 @@ router.patch("/clients/:id", requireAdminOrSuperAdmin, validateBody(z.object({
   externalReferrerPhone: z.string().optional().nullable(),
   disableOnlinePayment: z.boolean().optional(),
 })), asyncHandler(async (req, res) => {
-  return sendSuccess(res, await req.tenantDb.client.update({ where: { id: req.params.id }, data: req.body }), "Client updated");
+  const { dateOfBirth, ...restPatch } = req.body;
+  return sendSuccess(
+    res,
+    await req.tenantDb.client.update({
+      where: { id: req.params.id },
+      data: { ...restPatch, ...(dateOfBirth !== undefined ? { dateOfBirth: dateOfBirth ? new Date(dateOfBirth) : null } : {}) },
+    }),
+    "Client updated"
+  );
+}));
+
+// Provision / Reset Direct Client Portal Login Credentials
+router.post("/clients/:id/portal-credentials", requireAdminOrSuperAdmin, validateBody(z.object({
+  email: z.string().email().optional(),
+  password: z.string().min(6).optional(),
+  portalEnabled: z.boolean().default(true),
+  sendEmail: z.boolean().default(true),
+})), asyncHandler(async (req, res) => {
+  const client = await req.tenantDb.client.findUnique({ where: { id: req.params.id } });
+  if (!client || client.deletedAt) throw new AppError(404, "Client not found");
+  await assertBranchAccess(req, client.branchId, client.subBranchId);
+
+  const loginEmail = (req.body.email || client.email || "").trim().toLowerCase();
+  if (!loginEmail) {
+    throw new AppError(400, "Client email is required to create portal login credentials");
+  }
+
+  const plainPassword = req.body.password || generatePortalPassword(10);
+  const passwordHash = hashPassword(plainPassword);
+
+  const updated = await req.tenantDb.client.update({
+    where: { id: client.id },
+    data: {
+      email: loginEmail,
+      portalEnabled: req.body.portalEnabled,
+      portalPasswordHash: passwordHash,
+    },
+  });
+
+  const masterKey = `client:${client.id}`;
+  await req.tenantDb.tenantUserRef.upsert({
+    where: { masterUserId: masterKey },
+    update: {
+      fullName: client.primaryContact || client.companyName,
+      email: loginEmail,
+      phone: client.phone,
+      linkedClientId: client.id,
+      isActive: req.body.portalEnabled,
+    },
+    create: {
+      masterUserId: masterKey,
+      fullName: client.primaryContact || client.companyName,
+      email: loginEmail,
+      phone: client.phone,
+      linkedClientId: client.id,
+      isSuperAdmin: false,
+      isActive: req.body.portalEnabled,
+    },
+  });
+
+  const loginUrl = `${env.ERP_FRONTEND_URL.replace(/\/+$/, "")}/client-login`;
+  let emailed = false;
+  if (req.body.sendEmail && req.body.portalEnabled) {
+    try {
+      const m = await dispatchTenantEmail(req.tenantDb, {
+        branchId: client.branchId,
+        subBranchId: client.subBranchId,
+        purpose: EmailPurpose.DEFAULT,
+        to: loginEmail,
+        recipientName: client.primaryContact || client.companyName,
+        subject: `Your Client Portal Login Credentials — ${client.companyName}`,
+        html: `<p>Dear ${client.primaryContact || client.companyName},</p><p>Your dedicated 360° Client Portal access is now active. Track projects, deliverables, invoices, support tickets, and certificates anytime:</p><ul><li><strong>Portal URL:</strong> <a href="${loginUrl}">${loginUrl}</a></li><li><strong>Login Email:</strong> <code>${loginEmail}</code></li><li><strong>Password:</strong> <code>${plainPassword}</code></li></ul>`,
+        templateCode: "CLIENT_PORTAL_CREDENTIALS",
+        entityType: "Client",
+        entityId: client.id,
+        sentByUserId: req.user!.sub,
+      });
+      emailed = Boolean(m.sent);
+    } catch {
+      emailed = false;
+    }
+  }
+
+  return sendSuccess(res, {
+    clientId: updated.id,
+    companyName: updated.companyName,
+    email: loginEmail,
+    password: plainPassword,
+    portalEnabled: updated.portalEnabled,
+    loginUrl,
+    emailed,
+  }, "Client portal login credentials provisioned");
 }));
 
 export default router;

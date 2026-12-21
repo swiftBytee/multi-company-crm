@@ -40,9 +40,74 @@ router.get("/files", asyncHandler(async (req, res) => {
       ...(req.query.entityType ? { entityType: String(req.query.entityType) } : {}),
       ...(req.query.entityId ? { entityId: String(req.query.entityId) } : {}),
     },
+    include: { uploadedBy: { select: { id: true, fullName: true, avatarUrl: true } } },
     orderBy: { createdAt: "desc" },
   });
   return sendSuccess(res, rows);
+}));
+
+router.delete("/files/:id", asyncHandler(async (req, res) => {
+  await req.tenantDb.fileAttachment.delete({ where: { id: req.params.id } });
+  return sendSuccess(res, { deleted: true }, "Attachment removed");
+}));
+
+// --- Project & Digital Marketing Timesheets ---
+router.get("/timesheets", asyncHandler(async (req, res) => {
+  const rows = await req.tenantDb.workTimesheetLog.findMany({
+    where: {
+      ...(req.query.projectId ? { projectId: String(req.query.projectId) } : {}),
+      ...(req.query.engagementId ? { engagementId: String(req.query.engagementId) } : {}),
+      ...(req.query.userId ? { userId: String(req.query.userId) } : {}),
+    },
+    include: { user: { select: { id: true, fullName: true, avatarUrl: true } } },
+    orderBy: [{ workDate: "desc" }, { createdAt: "desc" }],
+  });
+  return sendSuccess(res, rows);
+}));
+
+router.post("/timesheets", validateBody(z.object({
+  branchId: z.string().uuid().optional(),
+  projectId: z.string().uuid().optional().nullable(),
+  engagementId: z.string().uuid().optional().nullable(),
+  workDate: z.string(),
+  hours: z.coerce.number().positive().max(24),
+  description: z.string().min(2),
+  isBillable: z.boolean().default(true),
+})), asyncHandler(async (req, res) => {
+  let branchId: string | undefined = req.body.branchId;
+  if (!branchId && req.body.projectId) {
+    const p = await req.tenantDb.project.findUnique({ where: { id: req.body.projectId }, select: { branchId: true } });
+    branchId = p?.branchId;
+  }
+  if (!branchId && req.body.engagementId) {
+    const e = await req.tenantDb.serviceEngagement.findUnique({ where: { id: req.body.engagementId }, select: { branchId: true } });
+    branchId = e?.branchId;
+  }
+  if (!branchId) {
+    const hq = await req.tenantDb.branch.findFirst({ where: { isActive: true }, select: { id: true } });
+    branchId = hq?.id;
+  }
+  if (!branchId) return res.status(400).json({ success: false, message: "Branch required" });
+
+  const row = await req.tenantDb.workTimesheetLog.create({
+    data: {
+      branchId,
+      projectId: req.body.projectId ?? null,
+      engagementId: req.body.engagementId ?? null,
+      userId: req.user!.sub,
+      workDate: new Date(req.body.workDate),
+      hours: req.body.hours,
+      description: req.body.description,
+      isBillable: req.body.isBillable,
+    },
+    include: { user: { select: { id: true, fullName: true, avatarUrl: true } } },
+  });
+  return sendSuccess(res, row, "Timesheet logged", 201);
+}));
+
+router.delete("/timesheets/:id", asyncHandler(async (req, res) => {
+  await req.tenantDb.workTimesheetLog.delete({ where: { id: req.params.id } });
+  return sendSuccess(res, { deleted: true }, "Timesheet deleted");
 }));
 
 // --- Calendar Events ---

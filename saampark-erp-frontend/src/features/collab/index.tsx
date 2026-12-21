@@ -2,25 +2,73 @@
 
 import * as React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FolderArchive, Plus, RotateCcw, Trash2, Upload } from "lucide-react";
+import { Calendar, FolderArchive, MessageCircle, Plus, RotateCcw, Send, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient, resolveUploadUrl } from "@/common/utility/apiClient";
+import { SearchableSelect } from "@/common/components/SearchableSelect";
 import { Tabs } from "@/common/components/Tabs";
 import { Badge } from "@/common/components/ui/badge";
 import { Button } from "@/common/components/ui/button";
 import { Input } from "@/common/components/ui/input";
 import { Textarea } from "@/common/components/ui/textarea";
+import { Label } from "@/common/components/ui/label";
 
 export function CollabIndex() {
   const qc = useQueryClient();
-  const [tab, setTab] = React.useState("recycle");
+  const [tab, setTab] = React.useState("calendar");
   const [noteTitle, setNoteTitle] = React.useState("");
   const [noteBody, setNoteBody] = React.useState("");
 
-  const { data: bin = [] } = useQuery({ queryKey: ["collab-bin"], queryFn: async () => (await apiClient.get<Array<{ id: string; moduleCode: string; entityType: string; displayTitle: string; deletedAt: string; deletedBy: { fullName: string } }>>("/api/collab/recycle-bin")).data });
-  const { data: logs = [] } = useQuery({ queryKey: ["collab-logs"], queryFn: async () => (await apiClient.get<Array<{ id: string; moduleCode: string; action: string; description: string; createdAt: string; user?: { fullName: string } | null }>>("/api/collab/activity-logs", { limit: 50 })).data });
-  const { data: notes = [] } = useQuery({ queryKey: ["collab-notes"], queryFn: async () => (await apiClient.get<Array<{ id: string; title: string; content: string; isPinned: boolean }>>("/api/collab/notes")).data });
-  const { data: files = [] } = useQuery({ queryKey: ["collab-files"], queryFn: async () => (await apiClient.get<Array<{ id: string; fileName: string; fileUrl: string; entityType: string; uploadedAt: string }>>("/api/collab/files")).data });
+  // Calendar event composer
+  const [evTitle, setEvTitle] = React.useState("");
+  const [evType, setEvType] = React.useState("MEETING");
+  const [evStart, setEvStart] = React.useState(new Date().toISOString().slice(0, 16));
+  const [evDesc, setEvDesc] = React.useState("");
+
+  // Direct message composer
+  const [msgToId, setMsgToId] = React.useState("");
+  const [msgBody, setMsgBody] = React.useState("");
+
+  const { data: events = [] } = useQuery({
+    queryKey: ["collab-events"],
+    queryFn: async () => (await apiClient.get<Array<{ id: string; title: string; description: string | null; eventType: string; startAt: string }>>("/api/collab/events")).data,
+  });
+  const { data: messages = [] } = useQuery({
+    queryKey: ["collab-messages"],
+    queryFn: async () => (await apiClient.get<Array<{ id: string; body: string; createdAt: string; sender?: { fullName: string }; receiver?: { fullName: string } }>>("/api/collab/messages")).data,
+  });
+  const { data: users = [] } = useQuery({
+    queryKey: ["rbac-users"],
+    queryFn: async () => (await apiClient.get<Array<{ id: string; fullName: string; email: string }>>("/api/rbac/users")).data,
+  });
+  const { data: bin = [] } = useQuery({
+    queryKey: ["collab-bin"],
+    queryFn: async () => (await apiClient.get<Array<{ id: string; moduleCode: string; entityType: string; displayTitle: string; deletedAt: string; deletedBy?: { fullName: string } | null }>>("/api/collab/recycle-bin")).data,
+  });
+  const { data: logs = [] } = useQuery({
+    queryKey: ["collab-logs"],
+    queryFn: async () => (await apiClient.get<Array<{ id: string; moduleCode: string; action: string; description: string; createdAt: string; user?: { fullName: string } | null }>>("/api/collab/activity-logs", { limit: 50 })).data,
+  });
+  const { data: notes = [] } = useQuery({
+    queryKey: ["collab-notes"],
+    queryFn: async () => (await apiClient.get<Array<{ id: string; title: string; content: string; isPinned: boolean }>>("/api/collab/notes")).data,
+  });
+  const { data: files = [] } = useQuery({
+    queryKey: ["collab-files"],
+    queryFn: async () => (await apiClient.get<Array<{ id: string; fileName: string; fileUrl: string; entityType: string; createdAt?: string; uploadedAt?: string }>>("/api/collab/files")).data,
+  });
+
+  const addEventMut = useMutation({
+    mutationFn: async () => apiClient.post("/api/collab/events", { title: evTitle, eventType: evType, startAt: evStart, description: evDesc || undefined }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["collab-events"] }); setEvTitle(""); setEvDesc(""); toast.success("Event added to calendar"); },
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Failed"),
+  });
+
+  const sendMsgMut = useMutation({
+    mutationFn: async () => apiClient.post("/api/collab/messages", { receiverId: msgToId, body: msgBody }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["collab-messages"] }); setMsgBody(""); toast.success("Direct message sent"); },
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Failed"),
+  });
 
   const restoreMut = useMutation({
     mutationFn: async (id: string) => apiClient.post(`/api/collab/recycle-bin/${id}/restore`),
@@ -48,18 +96,18 @@ export function CollabIndex() {
     try {
       await apiClient.post("/api/collab/files/upload", fd);
       qc.invalidateQueries({ queryKey: ["collab-files"] });
-      toast.success("File uploaded to /uploads/attachments/");
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Upload failed");
-    }
+      toast.success("File uploaded");
+    } catch (e) { toast.error(e instanceof Error ? e.message : "Upload failed"); }
   };
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h1 className="text-lg font-extrabold tracking-tight inline-flex items-center gap-2"><FolderArchive size={18} className="text-primary" /> Collaboration, Files, Activity &amp; Recycle Bin</h1>
-          <p className="text-xs text-muted-foreground">Restore soft-deleted records, inspect full activity audit logs, manage personal notes &amp; file uploads.</p>
+          <h1 className="text-lg font-extrabold tracking-tight inline-flex items-center gap-2">
+            <FolderArchive size={18} className="text-primary" /> Collaboration Hub, Calendar, Messages &amp; Recycle Bin
+          </h1>
+          <p className="text-xs text-muted-foreground">Team calendar, internal direct messages, personal notes, files, activity audit &amp; soft-delete recovery.</p>
         </div>
         <label className="inline-flex items-center gap-1.5 h-8 px-3 rounded-sm bg-gradient-to-r from-blue-600 to-indigo-600 text-white text-xs font-semibold cursor-pointer shadow-sm">
           <Upload size={13} /> Upload File
@@ -71,23 +119,71 @@ export function CollabIndex() {
         activeTab={tab}
         onChange={setTab}
         tabs={[
-          { id: "recycle", label: `Recycle Bin (${bin.length})` },
-          { id: "activity", label: `Activity Logs (${logs.length})` },
+          { id: "calendar", label: `Team Calendar (${events.length})` },
+          { id: "messages", label: `Direct Messages (${messages.length})` },
           { id: "notes", label: `Personal Notes (${notes.length})` },
           { id: "files", label: `Files (${files.length})` },
+          { id: "activity", label: `Activity Logs (${logs.length})` },
+          { id: "recycle", label: `Recycle Bin (${bin.length})` },
         ]}
       />
+
+      {tab === "calendar" && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <div className="card-3d p-4 space-y-2.5">
+            <p className="text-xs font-extrabold inline-flex items-center gap-1.5"><Calendar size={13} className="text-primary" /> Schedule Calendar Event</p>
+            <div><Label required>Event Title</Label><Input value={evTitle} onChange={(e) => setEvTitle(e.target.value)} placeholder="Client Sprint Review" /></div>
+            <div><Label>Type</Label><SearchableSelect isClearable={false} value={evType} onChange={setEvType} options={["MEETING", "FOLLOW_UP", "DEADLINE", "DEMO", "PERSONAL"].map((t) => ({ value: t, label: t }))} /></div>
+            <div><Label required>Start Date &amp; Time</Label><Input type="datetime-local" value={evStart} onChange={(e) => setEvStart(e.target.value)} /></div>
+            <div><Label>Description</Label><Textarea value={evDesc} onChange={(e) => setEvDesc(e.target.value)} placeholder="Agenda / meeting link..." /></div>
+            <Button size="sm" onClick={() => addEventMut.mutate()} isLoading={addEventMut.isPending} disabled={!evTitle || !evStart}><Plus size={13} /> Add Event</Button>
+          </div>
+          <div className="lg:col-span-2 space-y-2.5">
+            {events.length === 0 ? <div className="card-3d p-8 text-center text-xs text-muted-foreground">No upcoming calendar events scheduled.</div> : events.map((ev) => (
+              <div key={ev.id} className="card-3d p-3.5 flex items-start justify-between gap-3 text-xs">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2"><span className="font-extrabold text-sm">{ev.title}</span><Badge tone="blue">{ev.eventType}</Badge></div>
+                  {ev.description && <p className="text-muted-foreground">{ev.description}</p>}
+                </div>
+                <span className="font-mono text-[11px] font-bold text-primary shrink-0">{new Date(ev.startAt).toLocaleString()}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {tab === "messages" && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <div className="card-3d p-4 space-y-2.5">
+            <p className="text-xs font-extrabold inline-flex items-center gap-1.5"><MessageCircle size={13} className="text-primary" /> Send Internal Message</p>
+            <div><Label required>Recipient</Label><SearchableSelect options={users.map((u) => ({ value: u.id, label: u.fullName, subtitle: u.email }))} value={msgToId} onChange={setMsgToId} placeholder="Search colleague..." /></div>
+            <div><Label required>Message</Label><Textarea value={msgBody} onChange={(e) => setMsgBody(e.target.value)} placeholder="Write message..." /></div>
+            <Button size="sm" onClick={() => sendMsgMut.mutate()} isLoading={sendMsgMut.isPending} disabled={!msgToId || !msgBody.trim()}><Send size={13} /> Send Message</Button>
+          </div>
+          <div className="lg:col-span-2 space-y-2">
+            {messages.length === 0 ? <div className="card-3d p-8 text-center text-xs text-muted-foreground">No direct messages yet.</div> : messages.map((m) => (
+              <div key={m.id} className="card-3d p-3.5 text-xs space-y-1">
+                <div className="flex justify-between items-center text-[11px]">
+                  <span className="font-bold text-primary">{m.sender?.fullName || "User"} → {m.receiver?.fullName || "User"}</span>
+                  <span className="font-mono text-muted-foreground">{new Date(m.createdAt).toLocaleString()}</span>
+                </div>
+                <p className="whitespace-pre-line text-foreground">{m.body}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {tab === "recycle" && (
         <div className="card-3d overflow-x-auto">
           <table className="w-full text-xs">
-            <thead className="bg-muted border-b border-border"><tr><th className="p-2.5 text-left">Module</th><th className="p-2.5 text-left">Record</th><th className="p-2.5 text-left">Deleted By</th><th className="p-2.5 text-right">Actions</th></tr></thead>
+            <thead className="bg-muted border-b border-border"><tr><th className="p-2.5 text-left">Module</th><th className="p-2.5 text-left">Record</th><th className="p-2.5 text-left">Deleted At</th><th className="p-2.5 text-right">Actions</th></tr></thead>
             <tbody className="divide-y divide-border/70">
               {bin.length === 0 ? <tr><td colSpan={4} className="p-6 text-center text-muted-foreground">Recycle bin is empty.</td></tr> : bin.map((b) => (
                 <tr key={b.id}>
                   <td className="p-2.5"><Badge tone="amber">{b.moduleCode}</Badge></td>
                   <td className="p-2.5 font-bold">{b.displayTitle}</td>
-                  <td className="p-2.5 text-muted-foreground">{b.deletedBy.fullName} • {new Date(b.deletedAt).toLocaleString()}</td>
+                  <td className="p-2.5 text-muted-foreground">{b.deletedBy?.fullName ? `${b.deletedBy.fullName} • ` : ""}{new Date(b.deletedAt).toLocaleString()}</td>
                   <td className="p-2.5 text-right">
                     <div className="inline-flex gap-1.5">
                       <Button size="sm" variant="success" onClick={() => restoreMut.mutate(b.id)}><RotateCcw size={12} /> Restore</Button>
@@ -138,7 +234,7 @@ export function CollabIndex() {
           {files.length === 0 ? <p className="p-6 text-center text-muted-foreground">No files uploaded yet.</p> : files.map((f) => (
             <div key={f.id} className="p-3 flex items-center justify-between">
               <a href={resolveUploadUrl(f.fileUrl)} target="_blank" rel="noreferrer" className="font-bold text-primary hover:underline">{f.fileName}</a>
-              <span className="text-muted-foreground">{f.entityType} • {new Date(f.uploadedAt).toLocaleDateString()}</span>
+              <span className="text-muted-foreground">{f.entityType} • {new Date(f.createdAt || f.uploadedAt || Date.now()).toLocaleDateString()}</span>
             </div>
           ))}
         </div>

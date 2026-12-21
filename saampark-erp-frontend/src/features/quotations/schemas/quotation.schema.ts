@@ -17,9 +17,11 @@ export const quotationSchema = z.object({
   docType: z.enum(["QUOTATION", "ESTIMATE"]),
   billingType: z.enum(["GST", "NON_GST"]),
   branchId: z.string().uuid("Select branch"),
+  subBranchId: z.string().optional().nullable(),
   billingProfileId: z.string().optional().nullable(),
   clientId: z.string().optional().nullable(),
   leadId: z.string().optional().nullable(),
+  invoiceId: z.string().optional().nullable(),
   validUntil: z.string().min(8, "Expiry date required"),
   discountType: z.enum(["FLAT", "PERCENTAGE"]),
   discountValue: z.number().min(0),
@@ -45,6 +47,7 @@ export interface QuotationRecord {
   termsNotes: string | null;
   client?: { id: string; companyName: string; email: string | null } | null;
   lead?: { id: string; businessName: string; email: string | null } | null;
+  invoices?: Array<{ id: string; invoiceNo: string; status: string }>;
   items: Array<{ id: string; description: string; durationCycles: number; unitPrice: number | string; gstRate: number | string; lineTotal: number | string }>;
   comments?: Array<{ id: string; authorType: string; authorName: string; actionTaken: string | null; message: string; createdAt: string }>;
   verifyUrl?: string;

@@ -33,6 +33,8 @@ import legalRoutes from "./modules/legal-services/legal.routes";
 import recurringRoutes from "./modules/recurring-expenses/recurring.routes";
 import profileRoutes from "./modules/profiles/profile.routes";
 import reportsRoutes from "./modules/reports/reports.routes";
+import clientLeadsRoutes from "./modules/client-leads/clientLeads.routes";
+import vaultRoutes from "./modules/vault/vault.routes";
 
 const app = express();
 
@@ -78,6 +80,8 @@ app.use("/api/legal-services", legalRoutes);
 app.use("/api/recurring-expenses", recurringRoutes);
 app.use("/api/profiles", profileRoutes);
 app.use("/api/reports", reportsRoutes);
+app.use("/api/client-leads", clientLeadsRoutes);
+app.use("/api/vault", vaultRoutes);
 
 // Direct root alias for ZKTeco / Realtime ADMS hardware pointing at /iclock/cdata
 app.use("/iclock", (req, res, next) => {

@@ -13,6 +13,8 @@ import { AppPopup } from "@/common/components/AppPopup";
 import { StatusBadge } from "@/common/components/StatusBadge";
 import { Badge } from "@/common/components/ui/badge";
 import { Button } from "@/common/components/ui/button";
+import { TableSkeleton } from "@/common/components/Skeleton";
+import { LeafletRouteMap } from "./components/LeafletRouteMap";
 
 interface SessionRow {
   id: string; shiftDate: string; startedAt: string; endedAt: string | null; status: string;
@@ -23,7 +25,7 @@ interface SessionRow {
 interface RouteDetail {
   session: SessionRow;
   routePings: Array<{ id: string; latitude: number | string; longitude: number | string; accuracyMeters: number | null; isMockLocation: boolean; recordedAt: string }>;
-  visits: Array<{ id: string; visitCode: string; status: string; outcome: string | null; distanceFromPinM: number | null; lead?: { businessName: string } | null; client?: { companyName: string } | null }>;
+  visits: Array<{ id: string; visitCode: string; status: string; outcome: string | null; distanceFromPinM: number | null; checkInLat?: number | string | null; checkInLng?: number | string | null; lead?: { businessName: string } | null; client?: { companyName: string } | null }>;
 }
 interface VisitRow {
   id: string; visitCode: string; visitPurpose: string; status: string; outcome: string | null; distanceFromPinM: number | null; durationMinutes: number | null;
@@ -163,14 +165,31 @@ export function FieldTrackingIndex() {
         </div>
       )}
 
-      <AppPopup visible={Boolean(routeId)} onClose={() => setRouteId(null)} title="Route Breadcrumb Playback" size="lg">
-        {!routeData ? <p className="text-xs text-muted-foreground py-6 text-center">Loading route...</p> : (
+      <AppPopup visible={Boolean(routeId)} onClose={() => setRouteId(null)} title="Interactive Route Map & GPS Playback" size="xl">
+        {!routeData ? <TableSkeleton rows={4} cols={3} /> : (
           <div className="space-y-4 text-xs">
             <div className="flex flex-wrap gap-3 p-3 bg-muted/40 border border-border rounded-sm">
               <span>Distance: <strong>{Number(routeData.session.totalDistanceKm).toFixed(2)} km</strong></span>
               <span>Allowance: <strong>₹{Number(routeData.session.estimatedAllowance).toFixed(2)}</strong></span>
               <span>Clean Pings: <strong>{validPoints.length}</strong> / {routeData.routePings.length} total</span>
+              <span>Client Visits: <strong>{routeData.visits.length}</strong></span>
             </div>
+            <LeafletRouteMap
+              points={routeData.routePings.map((p) => ({
+                lat: Number(p.latitude),
+                lng: Number(p.longitude),
+                time: new Date(p.recordedAt).toLocaleTimeString(),
+                isMock: p.isMockLocation,
+              }))}
+              visits={routeData.visits
+                .filter((v) => v.checkInLat && v.checkInLng)
+                .map((v) => ({
+                  lat: Number(v.checkInLat),
+                  lng: Number(v.checkInLng),
+                  label: `${v.visitCode}: ${v.lead?.businessName || v.client?.companyName || "Visit"}`,
+                  outcome: v.outcome,
+                }))}
+            />
             <div className="border border-border rounded-sm max-h-60 overflow-y-auto divide-y divide-border/60">
               {routeData.routePings.map((p, i) => (
                 <div key={p.id} className="px-3 py-1.5 flex items-center justify-between font-mono text-[11px]">

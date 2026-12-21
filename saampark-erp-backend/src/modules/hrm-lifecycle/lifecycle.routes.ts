@@ -34,9 +34,16 @@ router.get("/documents", asyncHandler(async (req, res) => {
 
 router.post("/documents", hrDocUpload.single("file"), asyncHandler(async (req, res) => {
   if (!req.file) throw new AppError(400, "Document file required");
+  const isAdmin = req.user!.isSuperAdmin || ["super-admin", "admin", "hr-manager"].includes(req.user!.activeRoleSlug);
+  let targetEmpId = req.body.employeeId ? String(req.body.employeeId) : "";
+  if (!targetEmpId || !isAdmin) {
+    const own = await req.tenantDb.employeeProfile.findUnique({ where: { userId: req.user!.sub } });
+    if (!own) throw new AppError(400, "Upload your KYC from your 360° User Profile (/users) to auto-initialize your KYC vault");
+    targetEmpId = own.id;
+  }
   const doc = await req.tenantDb.employeeDocument.create({
     data: {
-      employeeId: String(req.body.employeeId),
+      employeeId: targetEmpId,
       docType: req.body.docType as EmployeeDocType,
       title: String(req.body.title),
       docNumberMasked: req.body.docNumberMasked || null,

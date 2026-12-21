@@ -9,6 +9,7 @@ import { sendSuccess } from "../../shared/response";
 import { AppError } from "../../shared/errors";
 import { addCycles, getFinancialYear } from "../../shared/date";
 import { nextDocumentNumber, round2 } from "../../shared/finance";
+import { recordAutoExpense } from "../../shared/autoExpense";
 import { requireAuth } from "../../shared/middleware/auth";
 import { validateBody } from "../../shared/middleware/validate";
 import { upsertReminderTracker } from "../../core/reminders/reminder.service";
@@ -111,7 +112,7 @@ router.post("/occurrences/:id/mark-paid", validateBody(z.object({
   remarks: z.string().optional(),
   recordInCompanyAccount: z.boolean().default(false),
 })), asyncHandler(async (req, res) => {
-  const occ = await req.tenantDb.recurringExpenseOccurrence.findUnique({ where: { id: req.params.id }, include: { schedule: true } });
+  const occ = await req.tenantDb.recurringExpenseOccurrence.findUnique({ where: { id: req.params.id }, include: { schedule: { include: { category: true } } } });
   if (!occ) throw new AppError(404, "Occurrence not found");
   const sch = occ.schedule;
   if (sch.ownerScope === "PERSONAL_OWN" && sch.ownerUserId !== req.user!.sub) {
@@ -178,6 +179,19 @@ router.post("/occurrences/:id/mark-paid", validateBody(z.object({
         })
       : null;
 
+    if (sch.ownerScope !== "PERSONAL_OWN") {
+      await recordAutoExpense(tx, {
+        branchId: sch.branchId ?? null,
+        subBranchId: sch.subBranchId ?? null,
+        categoryName: sch.category?.name || "Recurring Bills & Subscriptions",
+        title: `Recurring Bill: ${sch.title} (Cycle #${occ.cycleNo})`,
+        amount: req.body.actualAmount,
+        paymentMode: req.body.paymentMode || "UPI",
+        vendorName: sch.vendorOrPayee ?? null,
+        notes: `Auto-recorded from Recurring Schedule ${sch.scheduleCode}${req.body.transactionRef ? ` • Ref: ${req.body.transactionRef}` : ""}`,
+        approvedById: req.user!.sub,
+      });
+    }
     return { paidOcc, nextOcc };
   });
 
@@ -198,6 +212,38 @@ router.post("/occurrences/:id/mark-paid", validateBody(z.object({
   }
 
   return sendSuccess(res, result, "Marked paid & next bill cycle scheduled");
+}));
+
+router.patch("/schedules/:id", validateBody(z.object({
+  title: z.string().min(2).optional(),
+  vendorOrPayee: z.string().optional().nullable(),
+  referenceOrConsumerNo: z.string().optional().nullable(),
+  expectedAmount: z.coerce.number().min(0).optional().nullable(),
+  recurrenceUnit: z.nativeEnum(RenewalFrequency).optional(),
+  status: z.nativeEnum(RecurringScheduleStatus).optional(),
+  reminderEnabled: z.boolean().optional(),
+  notes: z.string().optional().nullable(),
+})), asyncHandler(async (req, res) => {
+  const existing = await req.tenantDb.recurringExpenseSchedule.findUnique({ where: { id: req.params.id } });
+  if (!existing) throw new AppError(404, "Recurring schedule not found");
+  if (existing.ownerScope === "PERSONAL_OWN" && existing.ownerUserId !== req.user!.sub) {
+    throw new AppError(403, "Private personal bill schedule");
+  }
+  const updated = await req.tenantDb.recurringExpenseSchedule.update({
+    where: { id: existing.id },
+    data: req.body,
+  });
+  return sendSuccess(res, updated, "Recurring schedule updated");
+}));
+
+router.delete("/schedules/:id", asyncHandler(async (req, res) => {
+  const existing = await req.tenantDb.recurringExpenseSchedule.findUnique({ where: { id: req.params.id } });
+  if (!existing) throw new AppError(404, "Recurring schedule not found");
+  if (existing.ownerScope === "PERSONAL_OWN" && existing.ownerUserId !== req.user!.sub) {
+    throw new AppError(403, "Private personal bill schedule");
+  }
+  await req.tenantDb.recurringExpenseSchedule.delete({ where: { id: existing.id } });
+  return sendSuccess(res, { deleted: true }, "Recurring schedule removed");
 }));
 
 export default router;

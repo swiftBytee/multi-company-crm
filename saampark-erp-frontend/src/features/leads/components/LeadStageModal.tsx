@@ -4,17 +4,20 @@ import * as React from "react";
 import { ArrowRight, CheckCircle2, Lock, MailCheck, Unlock, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { AppPopup } from "@/common/components/AppPopup";
+import { TableSkeleton } from "@/common/components/Skeleton";
 import { SearchableSelect } from "@/common/components/SearchableSelect";
 import { StatusBadge } from "@/common/components/StatusBadge";
 import { Button } from "@/common/components/ui/button";
 import { Input } from "@/common/components/ui/input";
 import { Textarea } from "@/common/components/ui/textarea";
 import { Label } from "@/common/components/ui/label";
+import { useTenantStore } from "@/store/useTenantStore";
 import { LEAD_STAGE_OPTIONS } from "../constants/leadFormDefaults";
 import {
   useConvertLead,
   useLeadById,
   useRequestWonOtp,
+  useRequestUnlockLead,
   useUnlockLead,
   useUpdateLeadStage,
 } from "../hooks/useLeads";
@@ -26,10 +29,14 @@ export function LeadStageModal({
   leadId: string | null;
   onClose: () => void;
 }) {
+  const { user, activeRole } = useTenantStore();
+  const isSuperAdmin = Boolean(user?.isSuperAdmin || activeRole?.slug === "super-admin");
+  const isAdmin = isSuperAdmin || activeRole?.slug === "admin";
   const { data: lead, isLoading } = useLeadById(leadId);
   const requestOtpMut = useRequestWonOtp();
   const stageMut = useUpdateLeadStage();
   const unlockMut = useUnlockLead();
+  const reqUnlockMut = useRequestUnlockLead();
   const convertMut = useConvertLead();
 
   const [toStatus, setToStatus] = React.useState("");
@@ -110,7 +117,7 @@ export function LeadStageModal({
       size="lg"
     >
       {isLoading || !lead ? (
-        <p className="text-xs text-muted-foreground py-8 text-center">Loading lead history...</p>
+        <TableSkeleton rows={4} cols={3} />
       ) : (
         <div className="space-y-4">
           {/* Status Banner */}
@@ -135,23 +142,47 @@ export function LeadStageModal({
             )}
           </div>
 
-          {/* Unlock Form if Locked */}
-          {lead.isLocked ? (
+          {/* Unlock Form if Locked (SuperAdmin/Admin unlock directly; regular staff request permission!) */}
+          {lead.isLocked && (
             <div className="p-3.5 border border-rose-500/30 bg-rose-500/5 rounded-sm space-y-2.5">
-              <p className="text-xs font-bold text-rose-700 dark:text-rose-400">Unlock Lead to Edit Stage</p>
+              <p className="text-xs font-bold text-rose-700 dark:text-rose-400">
+                {isSuperAdmin
+                  ? "Lead is locked — as Super Admin you can unlock immediately or move stage directly below."
+                  : isAdmin
+                    ? "Lead is locked — unlock directly as Admin."
+                    : "Lead is locked (follow-up overdue) — request Admin / Super Admin unlock permission."}
+              </p>
               <div className="flex flex-wrap gap-2">
                 <Input
                   value={unlockReason}
                   onChange={(e) => setUnlockReason(e.target.value)}
-                  placeholder="Reason for unlocking lead..."
+                  placeholder="Reason / reschedule note..."
                   className="flex-1"
                 />
-                <Button size="sm" variant="secondary" onClick={handleUnlock} isLoading={unlockMut.isPending}>
-                  <Unlock size={13} /> Unlock Lead
-                </Button>
+                {isAdmin ? (
+                  <Button size="sm" variant="success" onClick={handleUnlock} isLoading={unlockMut.isPending}>
+                    <Unlock size={13} /> Unlock Now
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    isLoading={reqUnlockMut.isPending}
+                    onClick={async () => {
+                      try {
+                        await reqUnlockMut.mutateAsync({ id: lead.id, reason: unlockReason.trim() || "Follow-up rescheduled — requesting unlock permission" });
+                        toast.success("Unlock permission request sent to Super Admin!");
+                      } catch (e) { toast.error(e instanceof Error ? e.message : "Failed"); }
+                    }}
+                  >
+                    <Lock size={12} /> Request Unlock Permission
+                  </Button>
+                )}
               </div>
             </div>
-          ) : (
+          )}
+
+          {(!lead.isLocked || isSuperAdmin) && (
             <div className="p-3.5 border border-border rounded-sm bg-surface space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>

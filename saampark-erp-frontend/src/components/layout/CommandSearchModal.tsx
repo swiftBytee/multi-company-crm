@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, FileText, FolderKanban, Search, Target, Users } from "lucide-react";
+import { ArrowRight, Loader2, Search } from "lucide-react";
 import { apiClient } from "@/common/utility/apiClient";
 import { AppPopup } from "@/common/components/AppPopup";
 import { Input } from "@/common/components/ui/input";
@@ -11,34 +11,55 @@ import { Badge } from "@/common/components/ui/badge";
 import { useTenantStore } from "@/store/useTenantStore";
 import { ERP_NAV_ITEMS } from "./navConfig";
 
+interface GlobalSearchItem {
+  type: string;
+  code: string;
+  title: string;
+  meta: string;
+  href: string;
+}
+
+const TYPE_TONES: Record<string, "blue" | "emerald" | "purple" | "amber" | "rose" | "slate"> = {
+  Invoice: "blue",
+  Quotation: "purple",
+  Receipt: "emerald",
+  Client: "blue",
+  Lead: "amber",
+  Project: "purple",
+  Subscription: "emerald",
+  Legal: "amber",
+  Ticket: "rose",
+  Staff: "slate",
+  Task: "blue",
+  "Secret Vault": "rose",
+  Expense: "rose",
+  "Recurring Bill": "amber",
+};
+
 export function CommandSearchModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const router = useRouter();
   const canViewModule = useTenantStore((s) => s.canViewModule);
+  const isSuperAdmin = useTenantStore((s) => Boolean(s.user?.isSuperAdmin));
   const [query, setQuery] = React.useState("");
+  const [debounced, setDebounced] = React.useState("");
 
   React.useEffect(() => {
-    if (!open) setQuery("");
+    if (!open) {
+      setQuery("");
+      setDebounced("");
+    }
   }, [open]);
 
-  const { data: clients = [] } = useQuery({
-    queryKey: ["cmd-clients"],
-    enabled: open && canViewModule("CLIENTS"),
-    queryFn: async () => (await apiClient.get<Array<{ id: string; clientCode: string; companyName: string }>>("/api/crm/clients")).data,
-  });
-  const { data: leads = [] } = useQuery({
-    queryKey: ["cmd-leads"],
-    enabled: open && canViewModule("LEADS"),
-    queryFn: async () => (await apiClient.get<Array<{ id: string; leadCode: string; businessName: string; status: string }>>("/api/crm/leads")).data,
-  });
-  const { data: invoices = [] } = useQuery({
-    queryKey: ["cmd-invoices"],
-    enabled: open && canViewModule("INVOICES"),
-    queryFn: async () => (await apiClient.get<Array<{ id: string; invoiceNo: string; grandTotal: number | string; client?: { companyName: string } }>>("/api/billing/invoices")).data,
-  });
-  const { data: projects = [] } = useQuery({
-    queryKey: ["cmd-projects"],
-    enabled: open && canViewModule("PROJECTS"),
-    queryFn: async () => (await apiClient.get<Array<{ id: string; projectCode: string; title: string }>>("/api/projects")).data,
+  React.useEffect(() => {
+    const t = setTimeout(() => setDebounced(query.trim()), 200);
+    return () => clearTimeout(t);
+  }, [query]);
+
+  const { data: searchData, isFetching } = useQuery({
+    queryKey: ["global-search", debounced],
+    enabled: open && debounced.length >= 1,
+    queryFn: async () =>
+      (await apiClient.get<{ results: GlobalSearchItem[] }>("/api/org/global-search", { q: debounced })).data,
   });
 
   const q = query.trim().toLowerCase();
@@ -54,25 +75,13 @@ export function CommandSearchModal({ open, onClose }: { open: boolean; onClose: 
         flat.push({ name: item.name, href: item.href, group: "Navigation" });
       }
     }
+    if (isSuperAdmin) {
+      flat.push({ name: "Secrets & Records Vault", href: "/vault", group: "Super Admin" });
+    }
     return flat.filter((f) => !q || `${f.name} ${f.group}`.toLowerCase().includes(q)).slice(0, 8);
-  }, [q, canViewModule]);
+  }, [q, canViewModule, isSuperAdmin]);
 
-  const clientMatches = React.useMemo(
-    () => (q ? clients.filter((c) => `${c.companyName} ${c.clientCode}`.toLowerCase().includes(q)).slice(0, 5) : []),
-    [clients, q]
-  );
-  const leadMatches = React.useMemo(
-    () => (q ? leads.filter((l) => `${l.businessName} ${l.leadCode}`.toLowerCase().includes(q)).slice(0, 5) : []),
-    [leads, q]
-  );
-  const invoiceMatches = React.useMemo(
-    () => (q ? invoices.filter((i) => `${i.invoiceNo} ${i.client?.companyName || ""}`.toLowerCase().includes(q)).slice(0, 5) : []),
-    [invoices, q]
-  );
-  const projectMatches = React.useMemo(
-    () => (q ? projects.filter((p) => `${p.title} ${p.projectCode}`.toLowerCase().includes(q)).slice(0, 5) : []),
-    [projects, q]
-  );
+  const results = searchData?.results ?? [];
 
   const go = (href: string) => {
     onClose();
@@ -80,20 +89,63 @@ export function CommandSearchModal({ open, onClose }: { open: boolean; onClose: 
   };
 
   return (
-    <AppPopup visible={open} onClose={onClose} title="Quick Command Search (Ctrl + K)" subtitle="Jump to any module or search Clients, Leads, Invoices & Projects." size="lg">
+    <AppPopup
+      visible={open}
+      onClose={onClose}
+      title="Global Search by Number, Code or Name (Ctrl + K)"
+      subtitle="Search Invoices (INV-...), Quotations (QTN-...), Receipts (RCP-...), Projects (PRJ-...), Leads, Clients, Tickets, Staff & Tasks."
+      size="lg"
+    >
       <div className="space-y-4">
         <Input
           autoFocus
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Type module name, client, lead, invoice no, or project..."
-          leftIcon={<Search size={14} />}
+          placeholder="Type invoice no (e.g. INV-2026/27-0001), phone, project code, ticket no, or client..."
+          leftIcon={isFetching ? <Loader2 size={14} className="animate-spin text-primary" /> : <Search size={14} />}
         />
 
-        <div className="space-y-3 max-h-[55vh] overflow-y-auto">
+        <div className="space-y-3 max-h-[58vh] overflow-y-auto pr-1">
+          {debounced.length >= 1 && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <p className="text-[10.5px] font-bold uppercase tracking-wider text-muted-foreground">
+                  Matching Records ({results.length})
+                </p>
+                {isFetching && <span className="text-[10px] text-primary font-semibold">Searching all modules...</span>}
+              </div>
+              {results.length === 0 && !isFetching ? (
+                <p className="text-xs text-muted-foreground py-3 text-center border border-dashed border-border rounded-sm">
+                  No records found matching &quot;{debounced}&quot;.
+                </p>
+              ) : (
+                <div className="space-y-1">
+                  {results.map((item, idx) => (
+                    <button
+                      key={`${item.type}-${item.code}-${idx}`}
+                      type="button"
+                      onClick={() => go(item.href)}
+                      className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-sm border border-border bg-surface hover:border-blue-400 hover:bg-blue-50/50 dark:hover:bg-slate-800 text-xs cursor-pointer transition-colors text-left"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Badge tone={TYPE_TONES[item.type] ?? "slate"}>{item.type}</Badge>
+                        <span className="font-mono font-extrabold text-primary shrink-0">{item.code}</span>
+                        <span className="font-semibold text-foreground truncate">{item.title}</span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-[10.5px] font-mono text-muted-foreground">{item.meta}</span>
+                        <ArrowRight size={12} className="text-muted-foreground" />
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {navMatches.length > 0 && (
             <div className="space-y-1">
-              <p className="text-[10.5px] font-bold uppercase tracking-wider text-muted-foreground">Pages &amp; Modules</p>
+              <p className="text-[10.5px] font-bold uppercase tracking-wider text-muted-foreground">Quick Jump to Module</p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                 {navMatches.map((m) => (
                   <button
@@ -107,54 +159,6 @@ export function CommandSearchModal({ open, onClose }: { open: boolean; onClose: 
                   </button>
                 ))}
               </div>
-            </div>
-          )}
-
-          {clientMatches.length > 0 && (
-            <div className="space-y-1">
-              <p className="text-[10.5px] font-bold uppercase tracking-wider text-muted-foreground inline-flex items-center gap-1"><Users size={11} /> Clients (360°)</p>
-              {clientMatches.map((c) => (
-                <button key={c.id} type="button" onClick={() => go(`/clients/${c.id}`)} className="w-full flex items-center justify-between px-3 py-2 rounded-sm border border-border hover:bg-surface-hover text-xs cursor-pointer">
-                  <span className="font-bold text-primary">{c.companyName}</span>
-                  <Badge tone="blue">{c.clientCode}</Badge>
-                </button>
-              ))}
-            </div>
-          )}
-
-          {leadMatches.length > 0 && (
-            <div className="space-y-1">
-              <p className="text-[10.5px] font-bold uppercase tracking-wider text-muted-foreground inline-flex items-center gap-1"><Target size={11} /> Leads</p>
-              {leadMatches.map((l) => (
-                <button key={l.id} type="button" onClick={() => go("/leads")} className="w-full flex items-center justify-between px-3 py-2 rounded-sm border border-border hover:bg-surface-hover text-xs cursor-pointer">
-                  <span className="font-semibold">{l.businessName} ({l.leadCode})</span>
-                  <Badge tone="amber">{l.status}</Badge>
-                </button>
-              ))}
-            </div>
-          )}
-
-          {invoiceMatches.length > 0 && (
-            <div className="space-y-1">
-              <p className="text-[10.5px] font-bold uppercase tracking-wider text-muted-foreground inline-flex items-center gap-1"><FileText size={11} /> Invoices</p>
-              {invoiceMatches.map((i) => (
-                <button key={i.id} type="button" onClick={() => go("/invoices")} className="w-full flex items-center justify-between px-3 py-2 rounded-sm border border-border hover:bg-surface-hover text-xs cursor-pointer">
-                  <span className="font-mono font-bold">{i.invoiceNo} — {i.client?.companyName || ""}</span>
-                  <span className="font-bold text-emerald-600">₹{Number(i.grandTotal).toLocaleString("en-IN")}</span>
-                </button>
-              ))}
-            </div>
-          )}
-
-          {projectMatches.length > 0 && (
-            <div className="space-y-1">
-              <p className="text-[10.5px] font-bold uppercase tracking-wider text-muted-foreground inline-flex items-center gap-1"><FolderKanban size={11} /> Projects</p>
-              {projectMatches.map((p) => (
-                <button key={p.id} type="button" onClick={() => go("/projects")} className="w-full flex items-center justify-between px-3 py-2 rounded-sm border border-border hover:bg-surface-hover text-xs cursor-pointer">
-                  <span className="font-semibold">{p.title}</span>
-                  <Badge tone="purple">{p.projectCode}</Badge>
-                </button>
-              ))}
             </div>
           )}
         </div>

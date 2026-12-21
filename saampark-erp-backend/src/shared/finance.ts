@@ -51,7 +51,9 @@ export async function nextDocumentNumber(
       ? `BRANCH:${params.branchId}`
       : "COMPANY";
 
-  const fullPrefix = `${params.prefix}-${params.financialYear}-`;
+  const currentYY = String(new Date().getFullYear() % 100).padStart(2, "0");
+  const fullPrefix = `${params.prefix}-${params.financialYear}-${currentYY}`;
+  const pad = params.padding ?? 2;
   const seq = await db.documentSequence.upsert({
     where: {
       scopeKey_docType_financialYear: {
@@ -60,7 +62,11 @@ export async function nextDocumentNumber(
         financialYear: params.financialYear,
       },
     },
-    update: { lastNumber: { increment: 1 } },
+    update: {
+      lastNumber: { increment: 1 },
+      prefix: fullPrefix,
+      paddingLength: pad,
+    },
     create: {
       scopeKey,
       branchId: params.branchId ?? null,
@@ -69,9 +75,9 @@ export async function nextDocumentNumber(
       financialYear: params.financialYear,
       prefix: fullPrefix,
       lastNumber: 1,
-      paddingLength: params.padding ?? 4,
+      paddingLength: pad,
     },
   });
 
-  return `${seq.prefix}${String(seq.lastNumber).padStart(seq.paddingLength, "0")}`;
+  return `${fullPrefix}${String(seq.lastNumber).padStart(pad, "0")}`;
 }

@@ -1,3 +1,4 @@
+import type { BillingProfileFull } from "../constants/billingThemeDefaults";
 import { z } from "zod";
 
 export const invoiceItemSchema = z.object({
@@ -5,7 +6,8 @@ export const invoiceItemSchema = z.object({
   serviceId: z.string().optional().nullable(),
   deliverableTaskId: z.string().optional().nullable(),
   description: z.string().min(1, "Description required"),
-  hsnSacCode: z.string().optional(),
+  hsnSacCode: z.string().optional().nullable(),
+  unitLabel: z.string().min(1),
   quantity: z.number().int().positive(),
   unitRate: z.number().min(0),
   discountAmount: z.number().min(0),
@@ -23,6 +25,7 @@ export const invoiceSchema = z.object({
   sourceType: z.enum(["DIRECT", "PROJECT", "SUBSCRIPTION_DM", "QUOTATION", "LEGAL_SERVICE"]),
   billingType: z.enum(["GST", "NON_GST"]),
   branchId: z.string().uuid("Select branch"),
+  subBranchId: z.string().optional().nullable(),
   billingProfileId: z.string().uuid("Select billing profile"),
   clientId: z.string().uuid("Select client"),
   projectId: z.string().optional().nullable(),
@@ -30,8 +33,10 @@ export const invoiceSchema = z.object({
   quotationId: z.string().optional().nullable(),
   legalRecordId: z.string().optional().nullable(),
   legalRenewalId: z.string().optional().nullable(),
+  primaryCategoryId: z.string().uuid("Select a category"),
   installmentIds: z.array(z.string()),
   autoProvisionDelivery: z.boolean(),
+  serviceStartDate: z.string().optional().nullable(),
   deliveryAssigneeUserId: z.string().optional().nullable(),
   deliveryAssigneeTeamId: z.string().optional().nullable(),
   paymentSplits: z.array(invoicePaymentSplitSchema),
@@ -100,15 +105,69 @@ export interface InvoiceRecord {
   publicVerifyToken: string;
   isReferred: boolean;
   referredByUser?: { id: string; fullName: string; email: string } | null;
+  placeOfSupplyStateCode?: string | null;
+  discountType?: string;
+  discountValue?: number | string;
   externalReferrerName: string | null;
+  externalReferrerPhone?: string | null;
+  referralScope?: string;
+  referralBasis?: string;
+  referralCommissionType?: string | null;
+  referralCommissionRate?: number | string | null;
   referralCommissionAmount: number | string | null;
   referralCommissionStatus: string;
+  referralNotes?: string | null;
   paymentScheduleJson?: InvoicePaymentScheduleItem[] | null;
+  settlementDiscountAmount?: number | string;
+  settlementNotes?: string | null;
   notes: string | null;
-  project?: { id: string; projectCode: string; title: string } | null;
-  engagement?: { id: string; engagementCode: string; service?: { name: string } } | null;
+  createdAt?: string;
+  branch?: {
+    id: string;
+    branchCode: string;
+    name: string;
+    phone?: string | null;
+    email?: string | null;
+    address?: string | null;
+    district?: string | null;
+    city?: string | null;
+    state?: string | null;
+    pincode?: string | null;
+  } | null;
+  subBranch?: {
+    id: string;
+    subBranchCode: string;
+    name: string;
+  } | null;
+  project?: {
+    id: string;
+    projectCode: string;
+    title: string;
+    engagement?: { service?: { name: string; category?: { name: string } | null } | null } | null;
+  } | null;
+  engagement?: {
+    id: string;
+    engagementCode: string;
+    scheduleMode?: string;
+    totalServiceCycles?: number;
+    advanceCyclesPaid?: number;
+    unitCyclePrice?: number | string;
+    totalContractValue?: number | string;
+    service?: { name: string; category?: { name: string } | null } | null;
+    plan?: { name: string } | null;
+    installments?: Array<{
+      id: string;
+      installmentNo: number;
+      label: string;
+      dueDate: string;
+      totalAmount: number | string;
+      paidAmount: number | string;
+      status: string;
+      invoiceId?: string | null;
+    }>;
+  } | null;
   quotation?: { id: string; quotationNo: string } | null;
-  legalRecord?: { id: string; recordCode: string; title: string } | null;
+  legalRecord?: { id: string; recordCode: string; title: string; category?: { name: string } | null } | null;
   installments?: Array<{
     id: string;
     installmentNo: number;
@@ -118,44 +177,44 @@ export interface InvoiceRecord {
     paidAmount: number | string;
     status: string;
   }>;
-  client?: { id: string; companyName: string; gstin?: string | null; billingAddress?: string | null; state?: string | null; stateCode?: string | null; city?: string | null; pincode?: string | null } | null;
-  billingProfile?: {
+  primaryCategoryId?: string | null;
+  primaryCategory?: { id: string; name: string; slug?: string } | null;
+  client?: {
     id: string;
-    profileName: string;
-    billingEntityName?: string;
+    clientCode?: string;
+    companyName: string;
+    primaryContact?: string;
+    designation?: string | null;
+    proprietorName?: string | null;
+    dateOfBirth?: string | null;
+    phone?: string | null;
+    email?: string | null;
     gstin?: string | null;
-    addressLine?: string;
-    stateCode?: string;
-    gstBankName?: string | null;
-    gstAccountHolderName?: string | null;
-    gstAccountNumber?: string | null;
-    gstIfscCode?: string | null;
-    gstUpiId?: string | null;
-    gstPaymentQrUrl?: string | null;
-    nonGstBankName?: string | null;
-    nonGstAccountHolderName?: string | null;
-    nonGstAccountNumber?: string | null;
-    nonGstIfscCode?: string | null;
-    nonGstUpiId?: string | null;
-    nonGstPaymentQrUrl?: string | null;
-    invoiceLogoUrl?: string | null;
-    signatureImageUrl?: string | null;
-    companyStampUrl?: string | null;
-    authorizedSignatory?: string | null;
+    billingAddress?: string | null;
+    district?: string | null;
+    state?: string | null;
+    stateCode?: string | null;
+    city?: string | null;
+    pincode?: string | null;
   } | null;
+  billingProfile?: Partial<BillingProfileFull> | null;
   items: Array<{
     id: string;
     itemType?: string;
     description: string;
     hsnSacCode: string | null;
+    unitLabel?: string | null;
     quantity: number;
     unitRate: number | string;
+    discountAmount?: number | string;
     taxableAmount: number | string;
     gstRate: number | string;
     cgstAmount: number | string;
     sgstAmount: number | string;
     igstAmount: number | string;
     totalAmount: number | string;
+    service?: { id: string; name: string; category?: { name: string } | null } | null;
+    deliverableTask?: { id: string; code: string; name: string; defaultUnitLabel?: string } | null;
   }>;
   receipts?: Array<{
     id: string;
@@ -164,8 +223,33 @@ export interface InvoiceRecord {
     paymentMode: string;
     transactionId?: string | null;
     chequeNo?: string | null;
+    bankName?: string | null;
+    publicVerifyToken?: string;
     notes?: string | null;
     paidAt: string;
+    collectedBy?: { id: string; fullName: string; email?: string } | null;
+  }>;
+  referralEarnings?: Array<{
+    id: string;
+    roleLabel: string;
+    grandTotalBasisAmount: number | string;
+    rateApplied: number | string;
+    earnedAmount: number | string;
+    status: string;
+    payoutMode?: string | null;
+    payoutReference?: string | null;
+    paidAt?: string | null;
+    remarks?: string | null;
+    user: { id: string; fullName: string; email?: string };
+  }>;
+  accountTransactions?: Array<{
+    id: string;
+    referenceId?: string | null;
+    amount: number | string;
+    paymentMode: string;
+    transactionRef?: string | null;
+    transactionDate: string;
+    account?: { id: string; accountName: string; accountType: string } | null;
   }>;
   verifyUrl?: string;
   qrDataUrl?: string;

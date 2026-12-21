@@ -1,6 +1,6 @@
 import {
-  LayoutDashboard, Target, Receipt, Scale, UserCheck, Award,
-  ShieldCheck, Bell, Settings, Handshake, FolderKanban, BarChart3,
+  LayoutDashboard, Target, Receipt, UserCheck, Award,
+  ShieldCheck, Bell, Settings, Handshake, Layers, BarChart3, ListChecks,
   type LucideIcon,
 } from "lucide-react";
 
@@ -8,6 +8,7 @@ export interface ErpNavSubItem {
   name: string;
   href: string;
   moduleCode: string;
+  subItems?: ErpNavSubItem[];
 }
 
 export interface ErpNavItem {
@@ -20,6 +21,7 @@ export interface ErpNavItem {
 
 export const ERP_NAV_ITEMS: ErpNavItem[] = [
   { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard, moduleCode: "DASHBOARD" },
+  { name: "Daily Tasks", href: "/tasks", icon: ListChecks, moduleCode: "TASKS" },
   {
     name: "CRM",
     href: "/clients",
@@ -29,6 +31,7 @@ export const ERP_NAV_ITEMS: ErpNavItem[] = [
       { name: "Leads Pipeline", href: "/leads", moduleCode: "LEADS" },
       { name: "Clients (360°)", href: "/clients", moduleCode: "CLIENTS" },
       { name: "WhatsApp Inbox", href: "/whatsapp", moduleCode: "WHATSAPP" },
+      { name: "Support Tickets", href: "/tickets", moduleCode: "SUPPORT" },
     ],
   },
   {
@@ -37,6 +40,7 @@ export const ERP_NAV_ITEMS: ErpNavItem[] = [
     icon: Receipt,
     moduleCode: "BILLING",
     subItems: [
+      { name: "Service Catalog & Plans", href: "/services", moduleCode: "SERVICES" },
       { name: "Quotations & Estimates", href: "/quotations", moduleCode: "QUOTATIONS" },
       { name: "Invoices (GST/Non-GST)", href: "/invoices", moduleCode: "INVOICES" },
       { name: "Accounts & Expenses", href: "/accounts", moduleCode: "ACCOUNTS" },
@@ -44,18 +48,24 @@ export const ERP_NAV_ITEMS: ErpNavItem[] = [
     ],
   },
   {
-    name: "Delivery & Projects",
+    name: "Services",
     href: "/projects",
-    icon: FolderKanban,
+    icon: Layers,
     moduleCode: "PROJECTS",
     subItems: [
-      { name: "Services & Plans", href: "/services", moduleCode: "SERVICES" },
-      { name: "Subscriptions (DM)", href: "/engagements", moduleCode: "SUBSCRIPTIONS" },
-      { name: "Projects & Commissions", href: "/projects", moduleCode: "PROJECTS" },
-      { name: "Support Tickets", href: "/tickets", moduleCode: "SUPPORT" },
+      { name: "Projects", href: "/projects", moduleCode: "PROJECTS" },
+      {
+        name: "Subscription",
+        href: "/engagements",
+        moduleCode: "SUBSCRIPTIONS",
+        subItems: [
+          { name: "Retainers & AMC", href: "/engagements?track=retainers", moduleCode: "SUBSCRIPTIONS" },
+          { name: "Digital Marketing", href: "/engagements?track=digital-marketing", moduleCode: "SUBSCRIPTIONS" },
+        ],
+      },
+      { name: "Legal & Compliance", href: "/legal-services", moduleCode: "LEGAL_SERVICES" },
     ],
   },
-  { name: "Client Legal Services", href: "/legal-services", icon: Scale, moduleCode: "LEGAL_SERVICES" },
   { name: "Partners & Referrals", href: "/partners", icon: Handshake, moduleCode: "PARTNERS" },
   {
     name: "HR & Field Sales",
@@ -64,6 +74,7 @@ export const ERP_NAV_ITEMS: ErpNavItem[] = [
     moduleCode: "HR",
     subItems: [
       { name: "HR & Employees", href: "/hr", moduleCode: "HR" },
+      { name: "Staff 360° Profiles", href: "/users", moduleCode: "HR" },
       { name: "5m Selfie Attendance", href: "/attendance", moduleCode: "ATTENDANCE" },
       { name: "Field Route Tracking", href: "/field-tracking", moduleCode: "FIELD_TRACKING" },
       { name: "Payroll & Payslips", href: "/payroll", moduleCode: "PAYROLL" },
@@ -81,6 +92,7 @@ export const ERP_NAV_ITEMS: ErpNavItem[] = [
     moduleCode: "SETTINGS",
     subItems: [
       { name: "Branches & Geofence", href: "/branches", moduleCode: "SETTINGS" },
+      { name: "Team Profiles (360°)", href: "/users", moduleCode: "USERS" },
       { name: "Roles & Team Access", href: "/rbac", moduleCode: "USERS" },
       { name: "Theme, SMTP & Billing", href: "/settings", moduleCode: "SETTINGS" },
       { name: "Collab & Recycle Bin", href: "/collab", moduleCode: "COLLABORATION" },

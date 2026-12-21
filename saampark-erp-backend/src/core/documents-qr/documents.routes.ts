@@ -14,25 +14,39 @@ const router = Router();
 
 // --- Public Universal QR Verification Endpoint (No Login Required) ---
 router.get("/public/verify", asyncHandler(async (req, res) => {
-  const token = req.query.token ? String(req.query.token) : "";
-  const docId = req.query.id ? String(req.query.id) : "";
-  const docType = req.query.type ? String(req.query.type) : "";
+  const token = req.query.token ? String(req.query.token).trim() : "";
+  const docId = req.query.id ? String(req.query.id).trim() : "";
+  const docType = req.query.type ? String(req.query.type).trim() : "";
 
-  const doc = token
-    ? await req.tenantDb.publicQrDocument.findUnique({ where: { verifyToken: token } })
-    : docId && docType
-      ? await req.tenantDb.publicQrDocument.findUnique({
-          where: {
-            docType_documentNumber: {
-              docType: docType as VerifiableDocType,
-              documentNumber: docId,
-            },
-          },
-        })
-      : null;
+  let doc = null;
+  if (token) {
+    doc = await req.tenantDb.publicQrDocument.findUnique({ where: { verifyToken: token } });
+    // Also allow typing a document number directly into the token/query input
+    if (!doc) {
+      doc = await req.tenantDb.publicQrDocument.findFirst({ where: { documentNumber: token } });
+    }
+  } else if (docId && docType) {
+    doc = await req.tenantDb.publicQrDocument.findUnique({
+      where: {
+        docType_documentNumber: {
+          docType: docType as VerifiableDocType,
+          documentNumber: docId,
+        },
+      },
+    });
+  } else if (docId) {
+    doc = await req.tenantDb.publicQrDocument.findFirst({
+      where: { documentNumber: docId },
+      orderBy: { issuedDate: "desc" },
+    });
+  }
 
   if (!doc) {
-    return res.status(404).json({ success: false, code: "QR_NOT_FOUND", message: "Document not found or invalid QR code" });
+    return res.status(404).json({
+      success: false,
+      code: "QR_NOT_FOUND",
+      message: "No matching official document was found for this QR code or document number.",
+    });
   }
 
   const scanResult = doc.isValid ? "VALID" : "INVALID_STATE";
@@ -45,15 +59,325 @@ router.get("/public/verify", asyncHandler(async (req, res) => {
     },
   });
 
-  return sendSuccess(res, {
-    verified: doc.isValid,
-    docType: doc.docType,
-    documentNumber: doc.documentNumber,
-    holderName: doc.holderName,
-    issuedDate: doc.issuedDate,
-    statusLabel: doc.statusLabel,
-    summary: doc.metaSummaryJson,
-  }, doc.isValid ? "Authentic document verified" : `Document status: ${doc.statusLabel}`);
+  // Load issuer branding, branch metadata, and scan count in parallel
+  const [branch, billingProfile, scanCount] = await Promise.all([
+    doc.branchId
+      ? req.tenantDb.branch.findUnique({
+          where: { id: doc.branchId },
+          select: { id: true, branchCode: true, name: true, city: true, state: true, phone: true, email: true },
+        })
+      : Promise.resolve(null),
+    req.tenantDb.billingDesignProfile.findFirst({
+      where: doc.branchId ? { OR: [{ branchId: doc.branchId }, { branchId: null }] } : {},
+      orderBy: [{ isDefault: "desc" }, { updatedAt: "desc" }],
+      select: {
+        billingEntityName: true,
+        brandTitle: true,
+        brandSubtitle: true,
+        certificationBadgeText: true,
+        gstin: true,
+        cin: true,
+        msmeUdyamNo: true,
+        addressLine: true,
+        city: true,
+        state: true,
+        pincode: true,
+        supportPhone: true,
+        supportEmail: true,
+        websiteUrl: true,
+        invoiceLogoUrl: true,
+        companyStampUrl: true,
+        authorizedSignatory: true,
+        authorizedSignatoryTitle: true,
+      },
+    }),
+    req.tenantDb.qrScanLog.count({ where: { qrDocumentId: doc.id } }),
+  ]);
+
+  // Hydrate rich, public-safe details based on document type
+  let details: Record<string, unknown> | null = null;
+
+  if (doc.docType === VerifiableDocType.GST_INVOICE || doc.docType === VerifiableDocType.NON_GST_INVOICE) {
+    const inv = await req.tenantDb.invoice.findUnique({
+      where: { id: doc.entityId },
+      include: {
+        client: { select: { companyName: true, clientCode: true, city: true, state: true, gstin: true } },
+        project: { select: { projectCode: true, title: true } },
+        engagement: { select: { engagementCode: true, service: { select: { name: true } }, plan: { select: { name: true } } } },
+        items: { select: { description: true, quantity: true, totalAmount: true, gstRate: true } },
+        installments: { select: { installmentNo: true, label: true, dueDate: true, totalAmount: true, paidAmount: true, status: true }, orderBy: { installmentNo: "asc" } },
+        _count: { select: { receipts: true } },
+      },
+    });
+    if (inv) {
+      const taxTotal =
+        inv.billingType === "GST"
+          ? Number(inv.cgstAmount || 0) + Number(inv.sgstAmount || 0) + Number(inv.igstAmount || 0)
+          : 0;
+      const splits = Array.isArray(inv.paymentScheduleJson)
+        ? (inv.paymentScheduleJson as Array<{ installmentNo: number; label: string; dueDate: string; amount: number; paidAmount?: number; status: string }>)
+        : inv.installments.map((ins) => ({
+            installmentNo: ins.installmentNo,
+            label: ins.label,
+            dueDate: String(ins.dueDate).slice(0, 10),
+            amount: Number(ins.totalAmount),
+            paidAmount: Number(ins.paidAmount),
+            status: ins.status,
+          }));
+
+      details = {
+        kind: "INVOICE",
+        billingType: inv.billingType,
+        sourceType: inv.sourceType,
+        invoiceDate: inv.invoiceDate,
+        dueDate: inv.dueDate,
+        status: inv.status,
+        subtotal: Number(inv.subtotal),
+        discountAmount: Number(inv.discountAmount),
+        taxTotal,
+        grandTotal: Number(inv.grandTotal),
+        amountPaid: Number(inv.amountPaid),
+        balanceDue: Number(inv.balanceDue),
+        receiptCount: inv._count.receipts,
+        client: inv.client,
+        linkedRef: inv.project
+          ? `${inv.project.projectCode} — ${inv.project.title}`
+          : inv.engagement
+            ? `${inv.engagement.engagementCode} — ${inv.engagement.service?.name || "Subscription"}${inv.engagement.plan ? ` (${inv.engagement.plan.name})` : ""}`
+            : null,
+        items: inv.items.map((it) => ({
+          description: it.description,
+          quantity: it.quantity,
+          gstRate: Number(it.gstRate),
+          totalAmount: Number(it.totalAmount),
+        })),
+        scheduleSummary:
+          splits.length > 1
+            ? {
+                totalSplits: splits.length,
+                paidSplits: splits.filter((s) => s.status === "PAID").length,
+              }
+            : null,
+      };
+    }
+  } else if (doc.docType === VerifiableDocType.CLIENT_CERTIFICATE) {
+    const cert = await req.tenantDb.clientCertificate.findUnique({
+      where: { id: doc.entityId },
+      include: { client: { select: { companyName: true, clientCode: true, city: true, state: true } } },
+    });
+    if (cert) {
+      const [proj, eng] = await Promise.all([
+        cert.projectId
+          ? req.tenantDb.project.findUnique({ where: { id: cert.projectId }, select: { projectCode: true, title: true } })
+          : Promise.resolve(null),
+        cert.engagementId
+          ? req.tenantDb.serviceEngagement.findUnique({
+              where: { id: cert.engagementId },
+              select: { engagementCode: true, service: { select: { name: true } }, plan: { select: { name: true } } },
+            })
+          : Promise.resolve(null),
+      ]);
+      details = {
+        kind: "CLIENT_CERTIFICATE",
+        certificateTitle: cert.certificateTitle,
+        recipientName: cert.recipientName,
+        awardedForSummary: cert.awardedForSummary,
+        validUntil: cert.validUntil,
+        status: cert.status,
+        revokedAt: cert.revokedAt,
+        revokedReason: cert.revokedReason,
+        client: cert.client,
+        linkedRef: proj
+          ? `Project ${proj.projectCode} — ${proj.title}`
+          : eng
+            ? `Subscription ${eng.engagementCode} — ${eng.service.name}${eng.plan ? ` (${eng.plan.name})` : ""}`
+            : null,
+      };
+    }
+  } else if (doc.docType === VerifiableDocType.EMPLOYEE_ID_CARD) {
+    const card = await req.tenantDb.employeeIdCard.findUnique({
+      where: { id: doc.entityId },
+      include: {
+        employee: {
+          select: {
+            employeeCode: true,
+            employmentType: true,
+            employmentStatus: true,
+            dateOfJoining: true,
+            user: { select: { fullName: true, avatarUrl: true } },
+            branch: { select: { name: true, branchCode: true, city: true, state: true } },
+          },
+        },
+      },
+    });
+    if (card) {
+      details = {
+        kind: "EMPLOYEE_ID_CARD",
+        cardNumber: card.cardNumber,
+        versionNo: card.versionNo,
+        designationLabel: card.designationLabel,
+        departmentLabel: card.departmentLabel,
+        photoUrl: card.holderPhotoUrl || card.employee.user.avatarUrl || null,
+        employeeCode: card.employee.employeeCode,
+        employmentType: card.employee.employmentType,
+        employmentStatus: card.employee.employmentStatus,
+        dateOfJoining: card.employee.dateOfJoining,
+        validUntil: card.validUntil,
+        status: card.status,
+        revokedReason: card.revokedReason,
+        workBranch: card.employee.branch,
+      };
+    }
+  } else if (doc.docType === VerifiableDocType.PAYMENT_RECEIPT) {
+    const rc = await req.tenantDb.paymentReceipt.findUnique({
+      where: { id: doc.entityId },
+      include: {
+        client: { select: { companyName: true, clientCode: true } },
+        invoice: { select: { invoiceNo: true, grandTotal: true, amountPaid: true, balanceDue: true, status: true } },
+      },
+    });
+    if (rc) {
+      details = {
+        kind: "PAYMENT_RECEIPT",
+        receiptNo: rc.receiptNo,
+        amount: Number(rc.amount),
+        paymentMode: rc.paymentMode,
+        paidAt: rc.paidAt,
+        transactionId: rc.transactionId || rc.chequeNo || null,
+        client: rc.client,
+        invoice: {
+          invoiceNo: rc.invoice.invoiceNo,
+          grandTotal: Number(rc.invoice.grandTotal),
+          amountPaid: Number(rc.invoice.amountPaid),
+          balanceDue: Number(rc.invoice.balanceDue),
+          status: rc.invoice.status,
+        },
+      };
+    }
+  } else if (doc.docType === VerifiableDocType.QUOTATION || doc.docType === VerifiableDocType.ESTIMATE) {
+    const q = await req.tenantDb.quotation.findUnique({
+      where: { id: doc.entityId },
+      include: {
+        client: { select: { companyName: true } },
+        lead: { select: { businessName: true } },
+        _count: { select: { items: true } },
+      },
+    });
+    if (q) {
+      details = {
+        kind: "QUOTATION",
+        docType: q.docType,
+        billingType: q.billingType,
+        validUntil: q.validUntil,
+        status: q.status,
+        grandTotal: Number(q.grandTotal),
+        itemCount: q._count.items,
+        partyName: q.client?.companyName || q.lead?.businessName || doc.holderName,
+        publicActionToken: q.publicActionToken,
+      };
+    }
+  } else if (doc.docType === VerifiableDocType.PAYSLIP) {
+    const ps = await req.tenantDb.payslip.findUnique({
+      where: { id: doc.entityId },
+      include: {
+        payrollRun: { select: { month: true, year: true, status: true } },
+        employee: { select: { employeeCode: true, designation: { select: { title: true } } } },
+      },
+    });
+    if (ps) {
+      details = {
+        kind: "PAYSLIP",
+        payslipNo: ps.payslipNo,
+        month: ps.payrollRun.month,
+        year: ps.payrollRun.year,
+        employeeCode: ps.employee.employeeCode,
+        designation: ps.employee.designation?.title || null,
+        workingDays: Number(ps.workingDays),
+        presentDays: Number(ps.presentDays),
+        grossEarnings: Number(ps.grossEarnings),
+        totalDeductions: Number(ps.totalDeductions),
+        netPayable: Number(ps.netPayable),
+        paymentStatus: ps.paymentStatus,
+        paidAt: ps.paidAt,
+      };
+    }
+  } else if (doc.docType === VerifiableDocType.OFFICIAL_LETTER || doc.docType === VerifiableDocType.DISCIPLINARY_NOTICE) {
+    const ltr = await req.tenantDb.officialLetter.findUnique({ where: { id: doc.entityId } });
+    if (ltr) {
+      details = {
+        kind: "OFFICIAL_LETTER",
+        letterNo: ltr.letterNo,
+        letterType: ltr.letterType,
+        recipientName: ltr.recipientName,
+        subject: ltr.subject,
+        issuedDate: ltr.issuedDate,
+        status: ltr.status,
+      };
+    }
+  } else if (doc.docType === VerifiableDocType.FNF_SETTLEMENT) {
+    const fnf = await req.tenantDb.fnfSettlement.findUnique({
+      where: { id: doc.entityId },
+      include: { employee: { select: { employeeCode: true } } },
+    });
+    if (fnf) {
+      details = {
+        kind: "FNF_SETTLEMENT",
+        settlementNo: fnf.settlementNo,
+        employeeCode: fnf.employee.employeeCode,
+        lastWorkingDay: fnf.lastWorkingDay,
+        netSettlementAmount: Number(fnf.netSettlementAmount),
+        status: fnf.status,
+        approvedAt: fnf.approvedAt,
+        paidAt: fnf.paidAt,
+      };
+    }
+  }
+
+  const verifyUrl = await buildVerifyUrl(req.tenantDb, doc.docType, doc.documentNumber, doc.verifyToken);
+  const qrDataUrl = await generateQrDataUrl(verifyUrl);
+
+  const issuer = {
+    companyName: billingProfile?.billingEntityName || req.tenantInfo?.legalName || req.tenantInfo?.name || "Verified Issuer",
+    brandTitle: billingProfile?.brandTitle || null,
+    brandSubtitle: billingProfile?.brandSubtitle || null,
+    certificationBadgeText: billingProfile?.certificationBadgeText || null,
+    gstin: billingProfile?.gstin || null,
+    cin: billingProfile?.cin || null,
+    msmeUdyamNo: billingProfile?.msmeUdyamNo || null,
+    address: [billingProfile?.addressLine, billingProfile?.city, billingProfile?.state, billingProfile?.pincode].filter(Boolean).join(", ") || null,
+    supportPhone: billingProfile?.supportPhone || branch?.phone || null,
+    supportEmail: billingProfile?.supportEmail || branch?.email || null,
+    websiteUrl: billingProfile?.websiteUrl || req.tenantInfo?.primaryDomain || null,
+    logoUrl: billingProfile?.invoiceLogoUrl || req.tenantInfo?.logoUrl || null,
+    companyStampUrl: billingProfile?.companyStampUrl || null,
+    authorizedSignatory: billingProfile?.authorizedSignatory || null,
+    authorizedSignatoryTitle: billingProfile?.authorizedSignatoryTitle || null,
+    accentColorHex: req.tenantInfo?.accentColorHex || "#1d4ed8",
+    branch,
+  };
+
+  return sendSuccess(
+    res,
+    {
+      verified: doc.isValid,
+      docType: doc.docType,
+      documentNumber: doc.documentNumber,
+      holderName: doc.holderName,
+      issuedDate: doc.issuedDate,
+      statusLabel: doc.statusLabel,
+      summary: doc.metaSummaryJson,
+      details,
+      issuer,
+      audit: {
+        verifiedAt: new Date().toISOString(),
+        scanCount,
+        verificationId: `${doc.verifyToken.slice(0, 8)}-${doc.verifyToken.slice(-4)}`.toUpperCase(),
+      },
+      verifyUrl,
+      qrDataUrl,
+    },
+    doc.isValid ? "Authentic document verified" : `Document status: ${doc.statusLabel}`
+  );
 }));
 
 router.use(requireAuth);
@@ -66,6 +390,49 @@ router.get("/id-cards", asyncHandler(async (req, res) => {
     orderBy: { createdAt: "desc" },
   });
   return sendSuccess(res, rows);
+}));
+
+router.get("/id-cards/:id", asyncHandler(async (req, res) => {
+  const card = await req.tenantDb.employeeIdCard.findUnique({
+    where: { id: req.params.id },
+    include: {
+      employee: {
+        include: {
+          user: { select: { id: true, fullName: true, email: true, phone: true, avatarUrl: true } },
+          branch: { select: { id: true, branchCode: true, name: true, city: true, state: true, phone: true, address: true } },
+          department: { select: { name: true } },
+          designation: { select: { title: true } },
+        },
+      },
+    },
+  });
+  if (!card) throw new AppError(404, "Employee ID card not found");
+
+  const billingProfile = await req.tenantDb.billingDesignProfile.findFirst({
+    where: { OR: [{ branchId: card.employee.branchId }, { branchId: null }] },
+    orderBy: [{ isDefault: "desc" }, { updatedAt: "desc" }],
+    select: { billingEntityName: true, brandTitle: true, invoiceLogoUrl: true, signatureImageUrl: true, companyStampUrl: true, authorizedSignatory: true, supportPhone: true, websiteUrl: true, addressLine: true },
+  });
+
+  const verifyUrl = await buildVerifyUrl(req.tenantDb, "EMPLOYEE_ID_CARD", card.cardNumber, card.publicVerifyToken);
+  const qrDataUrl = await generateQrDataUrl(verifyUrl);
+  return sendSuccess(res, {
+    ...card,
+    issuerBrand: {
+      companyName: billingProfile?.billingEntityName || req.tenantInfo?.legalName || req.tenantInfo?.name || "Saampark",
+      brandTitle: billingProfile?.brandTitle || null,
+      accentColorHex: req.tenantInfo?.accentColorHex || "#0f2347",
+      logoUrl: billingProfile?.invoiceLogoUrl || req.tenantInfo?.logoUrl || null,
+      signatureImageUrl: billingProfile?.signatureImageUrl || null,
+      companyStampUrl: billingProfile?.companyStampUrl || null,
+      authorizedSignatory: billingProfile?.authorizedSignatory || "HR & Admin",
+      supportPhone: billingProfile?.supportPhone || card.employee.branch?.phone || null,
+      websiteUrl: billingProfile?.websiteUrl || req.tenantInfo?.primaryDomain || null,
+      addressLine: billingProfile?.addressLine || card.employee.branch?.address || null,
+    },
+    verifyUrl,
+    qrDataUrl,
+  });
 }));
 
 router.post("/id-cards/issue", requireAdminOrSuperAdmin, validateBody(z.object({
@@ -138,15 +505,109 @@ router.post("/id-cards/:id/revoke", requireAdminOrSuperAdmin, validateBody(z.obj
   return sendSuccess(res, card, "ID card revoked");
 }));
 
-// --- Client Showcase Certificates & Embeddable Badge ---
+// --- Client Service / Product Delivery Certificates (Printable Decorated + Live QR) ---
 router.get("/certificates", asyncHandler(async (req, res) => {
-  const clientIdFilter = req.user!.linkedClientId ? req.user!.linkedClientId : req.query.clientId ? String(req.query.clientId) : undefined;
+  const clientIdFilter = req.user!.linkedClientId
+    ? req.user!.linkedClientId
+    : req.query.clientId
+      ? String(req.query.clientId)
+      : undefined;
   const rows = await req.tenantDb.clientCertificate.findMany({
     where: clientIdFilter ? { clientId: clientIdFilter } : {},
-    include: { client: { select: { id: true, companyName: true } } },
+    include: { client: { select: { id: true, clientCode: true, companyName: true, city: true, state: true } } },
     orderBy: { issuedDate: "desc" },
   });
-  return sendSuccess(res, rows);
+
+  const projectIds = Array.from(new Set(rows.map((r) => r.projectId).filter(Boolean))) as string[];
+  const engagementIds = Array.from(new Set(rows.map((r) => r.engagementId).filter(Boolean))) as string[];
+
+  const [projects, engagements] = await Promise.all([
+    projectIds.length
+      ? req.tenantDb.project.findMany({ where: { id: { in: projectIds } }, select: { id: true, projectCode: true, title: true } })
+      : Promise.resolve([]),
+    engagementIds.length
+      ? req.tenantDb.serviceEngagement.findMany({
+          where: { id: { in: engagementIds } },
+          select: { id: true, engagementCode: true, service: { select: { name: true } }, plan: { select: { name: true } } },
+        })
+      : Promise.resolve([]),
+  ]);
+
+  const projMap = new Map(projects.map((p) => [p.id, p]));
+  const engMap = new Map(engagements.map((e) => [e.id, e]));
+
+  return sendSuccess(
+    res,
+    rows.map((r) => ({
+      ...r,
+      linkedProject: r.projectId ? projMap.get(r.projectId) ?? null : null,
+      linkedEngagement: r.engagementId ? engMap.get(r.engagementId) ?? null : null,
+    }))
+  );
+}));
+
+router.get("/certificates/:id", asyncHandler(async (req, res) => {
+  const cert = await req.tenantDb.clientCertificate.findUnique({
+    where: { id: req.params.id },
+    include: { client: { select: { id: true, clientCode: true, companyName: true, primaryContact: true, city: true, state: true } } },
+  });
+  if (!cert) throw new AppError(404, "Certificate not found");
+  if (req.user!.linkedClientId && cert.clientId !== req.user!.linkedClientId) {
+    throw new AppError(403, "Access denied");
+  }
+
+  const [linkedProject, linkedEngagement, branch, billingProfile, issuedBy] = await Promise.all([
+    cert.projectId
+      ? req.tenantDb.project.findUnique({ where: { id: cert.projectId }, select: { id: true, projectCode: true, title: true, status: true, completedAt: true } })
+      : Promise.resolve(null),
+    cert.engagementId
+      ? req.tenantDb.serviceEngagement.findUnique({
+          where: { id: cert.engagementId },
+          select: { id: true, engagementCode: true, serviceStartDate: true, serviceEndDate: true, service: { select: { name: true } }, plan: { select: { name: true } } },
+        })
+      : Promise.resolve(null),
+    req.tenantDb.branch.findUnique({ where: { id: cert.branchId }, select: { id: true, branchCode: true, name: true, city: true, state: true, address: true } }),
+    req.tenantDb.billingDesignProfile.findFirst({
+      where: { OR: [{ branchId: cert.branchId }, { branchId: null }] },
+      orderBy: [{ isDefault: "desc" }, { updatedAt: "desc" }],
+      select: {
+        billingEntityName: true,
+        invoiceLogoUrl: true,
+        signatureImageUrl: true,
+        companyStampUrl: true,
+        authorizedSignatory: true,
+        websiteUrl: true,
+      },
+    }),
+    cert.issuedById
+      ? req.tenantDb.tenantUserRef.findUnique({ where: { id: cert.issuedById }, select: { id: true, fullName: true } })
+      : Promise.resolve(null),
+  ]);
+
+  const verifyUrl = await buildVerifyUrl(req.tenantDb, "CLIENT_CERTIFICATE", cert.certificateNo, cert.publicVerifyToken);
+  const qrDataUrl = await generateQrDataUrl(verifyUrl);
+  const companyName = billingProfile?.billingEntityName || req.tenantInfo?.legalName || req.tenantInfo?.name || "Saampark Technology & Research PVT LTD";
+  const badgeEmbedHtml = `<a href="${verifyUrl}" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:4px;border:1px solid #1d4ed8;color:#1e3a8a;text-decoration:none;font-family:sans-serif;font-size:12px;font-weight:600;">Verified by ${companyName} • ${cert.certificateNo}</a>`;
+
+  return sendSuccess(res, {
+    ...cert,
+    linkedProject,
+    linkedEngagement,
+    branch,
+    issuedBy,
+    issuerBrand: {
+      companyName,
+      accentColorHex: req.tenantInfo?.accentColorHex || "#1e3a8a",
+      logoUrl: billingProfile?.invoiceLogoUrl || req.tenantInfo?.logoUrl || null,
+      signatureImageUrl: billingProfile?.signatureImageUrl || null,
+      companyStampUrl: billingProfile?.companyStampUrl || null,
+      authorizedSignatory: billingProfile?.authorizedSignatory || issuedBy?.fullName || "Authorized Signatory",
+      websiteUrl: billingProfile?.websiteUrl || req.tenantInfo?.primaryDomain || null,
+    },
+    verifyUrl,
+    qrDataUrl,
+    badgeEmbedHtml,
+  });
 }));
 
 router.post("/certificates/issue", requireAdminOrSuperAdmin, validateBody(z.object({
@@ -159,6 +620,16 @@ router.post("/certificates/issue", requireAdminOrSuperAdmin, validateBody(z.obje
 })), asyncHandler(async (req, res) => {
   const client = await req.tenantDb.client.findUnique({ where: { id: req.body.clientId } });
   if (!client) throw new AppError(404, "Client not found");
+
+  if (req.body.projectId) {
+    const proj = await req.tenantDb.project.findUnique({ where: { id: req.body.projectId }, select: { clientId: true } });
+    if (!proj || proj.clientId !== client.id) throw new AppError(400, "Selected project does not belong to this client");
+  }
+  if (req.body.engagementId) {
+    const eng = await req.tenantDb.serviceEngagement.findUnique({ where: { id: req.body.engagementId }, select: { clientId: true } });
+    if (!eng || eng.clientId !== client.id) throw new AppError(400, "Selected subscription does not belong to this client");
+  }
+
   const certNo = await nextDocumentNumber(req.tenantDb, { docType: "CERTIFICATE", prefix: "CERT", financialYear: getFinancialYear(), branchId: client.branchId });
 
   const cert = await req.tenantDb.clientCertificate.create({
@@ -186,23 +657,80 @@ router.post("/certificates/issue", requireAdminOrSuperAdmin, validateBody(z.obje
     holderName: cert.recipientName,
     issuedDate: cert.issuedDate,
     isValid: true,
-    statusLabel: "VERIFIED PARTNER / CERTIFICATE",
+    statusLabel: "VERIFIED CLIENT CERTIFICATE",
     metaSummaryJson: { title: cert.certificateTitle, awardedFor: cert.awardedForSummary, validUntil: cert.validUntil },
   });
 
   const verifyUrl = await buildVerifyUrl(req.tenantDb, "CLIENT_CERTIFICATE", cert.certificateNo, cert.publicVerifyToken);
   const qrDataUrl = await generateQrDataUrl(verifyUrl);
-  const badgeEmbedHtml = `<a href="${verifyUrl}" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:8px;border:1px solid #2563eb;color:#1e3a8a;text-decoration:none;font-family:sans-serif;font-size:12px;">Verified by Saampark • ${cert.certificateNo}</a>`;
+  const badgeEmbedHtml = `<a href="${verifyUrl}" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:4px;border:1px solid #1d4ed8;color:#1e3a8a;text-decoration:none;font-family:sans-serif;font-size:12px;">Verified by Saampark • ${cert.certificateNo}</a>`;
 
-  return sendSuccess(res, { ...cert, verifyUrl, qrDataUrl, badgeEmbedHtml }, "Showcase certificate issued", 201);
+  return sendSuccess(res, { ...cert, verifyUrl, qrDataUrl, badgeEmbedHtml }, "Client service certificate issued", 201);
 }));
 
-// --- Official HR & Client Letters ---
+router.post("/certificates/:id/revoke", requireAdminOrSuperAdmin, validateBody(z.object({
+  reason: z.string().min(3),
+})), asyncHandler(async (req, res) => {
+  const cert = await req.tenantDb.clientCertificate.findUnique({ where: { id: req.params.id } });
+  if (!cert) throw new AppError(404, "Certificate not found");
+  const updated = await req.tenantDb.$transaction(async (tx) => {
+    const u = await tx.clientCertificate.update({
+      where: { id: cert.id },
+      data: { status: "REVOKED", revokedAt: new Date(), revokedReason: req.body.reason },
+    });
+    await tx.publicQrDocument.updateMany({
+      where: { verifyToken: cert.publicVerifyToken },
+      data: { isValid: false, statusLabel: `REVOKED: ${req.body.reason}` },
+    });
+    return u;
+  });
+  return sendSuccess(res, updated, "Certificate revoked");
+}));
+
 router.get("/letters", asyncHandler(async (req, res) => {
   return sendSuccess(res, await req.tenantDb.officialLetter.findMany({
     orderBy: { issuedDate: "desc" },
     take: 100,
   }));
+}));
+
+router.get("/letters/:id", asyncHandler(async (req, res) => {
+  const letter = await req.tenantDb.officialLetter.findUnique({ where: { id: req.params.id } });
+  if (!letter) throw new AppError(404, "Official letter not found");
+
+  const [branch, billingProfile] = await Promise.all([
+    req.tenantDb.branch.findUnique({ where: { id: letter.branchId }, select: { id: true, branchCode: true, name: true, city: true, state: true, address: true, phone: true, email: true } }),
+    req.tenantDb.billingDesignProfile.findFirst({
+      where: { OR: [{ branchId: letter.branchId }, { branchId: null }] },
+      orderBy: [{ isDefault: "desc" }, { updatedAt: "desc" }],
+      select: { billingEntityName: true, brandTitle: true, brandSubtitle: true, cin: true, gstin: true, addressLine: true, supportPhone: true, supportEmail: true, websiteUrl: true, invoiceLogoUrl: true, signatureImageUrl: true, companyStampUrl: true, authorizedSignatory: true, authorizedSignatoryTitle: true },
+    }),
+  ]);
+
+  const verifyUrl = await buildVerifyUrl(req.tenantDb, "OFFICIAL_LETTER", letter.letterNo, letter.publicVerifyToken);
+  const qrDataUrl = await generateQrDataUrl(verifyUrl);
+  return sendSuccess(res, {
+    ...letter,
+    branch,
+    issuerBrand: {
+      companyName: billingProfile?.billingEntityName || req.tenantInfo?.legalName || req.tenantInfo?.name || "Saampark",
+      brandTitle: billingProfile?.brandTitle || null,
+      brandSubtitle: billingProfile?.brandSubtitle || null,
+      cin: billingProfile?.cin || null,
+      gstin: billingProfile?.gstin || null,
+      addressLine: billingProfile?.addressLine || branch?.address || null,
+      supportPhone: billingProfile?.supportPhone || branch?.phone || null,
+      supportEmail: billingProfile?.supportEmail || branch?.email || null,
+      websiteUrl: billingProfile?.websiteUrl || req.tenantInfo?.primaryDomain || null,
+      logoUrl: billingProfile?.invoiceLogoUrl || req.tenantInfo?.logoUrl || null,
+      signatureImageUrl: billingProfile?.signatureImageUrl || null,
+      companyStampUrl: billingProfile?.companyStampUrl || null,
+      authorizedSignatory: billingProfile?.authorizedSignatory || "Authorized Signatory",
+      authorizedSignatoryTitle: billingProfile?.authorizedSignatoryTitle || "Management",
+    },
+    verifyUrl,
+    qrDataUrl,
+  });
 }));
 
 router.post("/letters", requireAdminOrSuperAdmin, validateBody(z.object({

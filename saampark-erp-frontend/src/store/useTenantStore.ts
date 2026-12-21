@@ -1,8 +1,23 @@
 "use client";
 
+import { useMemo } from "react";
 import { create } from "zustand";
-import { TENANT_TOKEN_KEY } from "@/common/utility/apiClient";
+import {
+  ACTIVE_BRANCH_STORAGE_KEY,
+  ACTIVE_SUB_BRANCH_STORAGE_KEY,
+  TENANT_TOKEN_KEY,
+} from "@/common/utility/apiClient";
 import { storageService } from "@/common/utility/storageService";
+
+export interface UserBranchAccessItem {
+  id: string;
+  branchId: string;
+  subBranchId: string | null;
+  scopeKey: string;
+  isDefault: boolean;
+  branch?: { id: string; branchCode: string; name: string } | null;
+  subBranch?: { id: string; subBranchCode: string; name: string } | null;
+}
 
 export interface TenantUser {
   id: string; // TenantUserRef.id
@@ -13,6 +28,7 @@ export interface TenantUser {
   phone: string | null;
   avatarUrl: string | null;
   isSuperAdmin: boolean;
+  branchAccess?: UserBranchAccessItem[];
 }
 
 export interface TenantRole {
@@ -50,6 +66,7 @@ interface TenantState {
   permissions: RolePermissionItem[];
   activeBranchId: string | null;
   activeSubBranchId: string | null;
+  activeFinancialYear: string;
   hydrated: boolean;
   hydrate: () => void;
   setSession: (payload: {
@@ -59,7 +76,14 @@ interface TenantState {
     company: TenantCompany;
     permissions: RolePermissionItem[];
   }) => void;
+  syncLiveProfile: (payload: {
+    user?: Partial<TenantUser> | null;
+    permissions?: RolePermissionItem[];
+  }) => void;
   setBranchContext: (branchId: string | null, subBranchId: string | null) => void;
+  setFinancialYear: (fy: string) => void;
+  isBranchRestricted: () => boolean;
+  hasFullAccessToBranch: (branchId: string) => boolean;
   clearSession: () => void;
   canViewModule: (moduleCode: string) => boolean;
   getModulePermissions: (moduleCode: string) => {
@@ -71,13 +95,29 @@ interface TenantState {
   };
 }
 
+export function getCurrentFinancialYear(date = new Date()): string {
+  const y = date.getFullYear();
+  const m = date.getMonth() + 1;
+  const start = m >= 4 ? y : y - 1;
+  return `${start}/${String((start + 1) % 100).padStart(2, "0")}`;
+}
+
+export const FINANCIAL_YEAR_OPTIONS = [
+  { value: "ALL", label: "All FY" },
+  { value: "2027/28", label: "FY 2027/28" },
+  { value: "2026/27", label: "FY 2026/27" },
+  { value: "2025/26", label: "FY 2025/26" },
+  { value: "2024/25", label: "FY 2024/25" },
+];
+
 const KEYS = {
   user: "saampark_tenant_user",
+  fy: "saampark_active_fy",
   role: "saampark_tenant_role",
   company: "saampark_tenant_company",
   perms: "saampark_tenant_perms",
-  branch: "saampark_active_branch",
-  subBranch: "saampark_active_sub_branch",
+  branch: ACTIVE_BRANCH_STORAGE_KEY,
+  subBranch: ACTIVE_SUB_BRANCH_STORAGE_KEY,
 };
 
 export const useTenantStore = create<TenantState>((set, get) => ({
@@ -88,36 +128,98 @@ export const useTenantStore = create<TenantState>((set, get) => ({
   permissions: [],
   activeBranchId: null,
   activeSubBranchId: null,
+  activeFinancialYear: getCurrentFinancialYear(),
   hydrated: false,
 
   hydrate: () => {
     set({
       token: storageService.getRaw(TENANT_TOKEN_KEY),
-      user: storageService.get<TenantUser>(KEYS.user),
-      activeRole: storageService.get<TenantRole>(KEYS.role),
-      company: storageService.get<TenantCompany>(KEYS.company),
-      permissions: storageService.get<RolePermissionItem[]>(KEYS.perms) ?? [],
-      activeBranchId: storageService.getRaw(KEYS.branch),
-      activeSubBranchId: storageService.getRaw(KEYS.subBranch),
+      user: storageService.get<TenantUser | null>(KEYS.user, null),
+      activeRole: storageService.get<TenantRole | null>(KEYS.role, null),
+      company: storageService.get<TenantCompany | null>(KEYS.company, null),
+      permissions: storageService.get<RolePermissionItem[]>(KEYS.perms, []),
+      activeBranchId: storageService.get<string | null>(KEYS.branch, null),
+      activeSubBranchId: storageService.get<string | null>(KEYS.subBranch, null),
+      activeFinancialYear: storageService.get<string | null>(KEYS.fy, null) || getCurrentFinancialYear(),
       hydrated: true,
     });
   },
 
   setSession: ({ token, user, activeRole, company, permissions }) => {
-    storageService.set(TENANT_TOKEN_KEY, token);
+    storageService.setRaw(TENANT_TOKEN_KEY, token);
     storageService.set(KEYS.user, user);
     storageService.set(KEYS.role, activeRole);
     storageService.set(KEYS.company, company);
     storageService.set(KEYS.perms, permissions);
-    set({ token, user, activeRole, company, permissions, hydrated: true });
+
+    // Auto-select default branch/sub-branch for scoped users on SSO callback
+    const restricted =
+      !user.isSuperAdmin &&
+      activeRole.slug !== "super-admin" &&
+      !user.linkedClientId &&
+      Array.isArray(user.branchAccess) &&
+      user.branchAccess.length > 0;
+
+    let nextBranch: string | null = null;
+    let nextSubBranch: string | null = null;
+    if (restricted && user.branchAccess) {
+      const def = user.branchAccess.find((a) => a.isDefault) ?? user.branchAccess[0];
+      nextBranch = def.branchId;
+      nextSubBranch = def.subBranchId ?? null;
+    }
+
+    storageService.set(KEYS.branch, nextBranch);
+    storageService.set(KEYS.subBranch, nextSubBranch);
+
+    set({
+      token,
+      user,
+      activeRole,
+      company,
+      permissions,
+      activeBranchId: nextBranch,
+      activeSubBranchId: nextSubBranch,
+      hydrated: true,
+    });
+  },
+
+  syncLiveProfile: ({ user: liveUser, permissions: livePerms }) => {
+    const curUser = get().user;
+    const nextUser = curUser && liveUser ? { ...curUser, ...liveUser } : curUser;
+    const nextPerms = Array.isArray(livePerms) ? livePerms : get().permissions;
+    if (nextUser) storageService.set(KEYS.user, nextUser);
+    storageService.set(KEYS.perms, nextPerms);
+    set({ user: nextUser, permissions: nextPerms });
+  },
+
+  setFinancialYear: (fy) => {
+    const clean = fy || "ALL";
+    storageService.set(KEYS.fy, clean);
+    set({ activeFinancialYear: clean });
   },
 
   setBranchContext: (branchId, subBranchId) => {
-    if (branchId) storageService.set(KEYS.branch, branchId);
-    else storageService.remove(KEYS.branch);
-    if (subBranchId) storageService.set(KEYS.subBranch, subBranchId);
-    else storageService.remove(KEYS.subBranch);
+    storageService.set(KEYS.branch, branchId);
+    storageService.set(KEYS.subBranch, subBranchId);
     set({ activeBranchId: branchId, activeSubBranchId: subBranchId });
+  },
+
+  isBranchRestricted: () => {
+    const { user, activeRole } = get();
+    if (!user || user.isSuperAdmin || activeRole?.slug === "super-admin" || user.linkedClientId) {
+      return false;
+    }
+    return Array.isArray(user.branchAccess) && user.branchAccess.length > 0;
+  },
+
+  hasFullAccessToBranch: (branchId) => {
+    const { user, activeRole } = get();
+    if (!user || user.isSuperAdmin || activeRole?.slug === "super-admin" || user.linkedClientId) {
+      return true;
+    }
+    const list = user.branchAccess ?? [];
+    if (list.length === 0) return true;
+    return list.some((a) => a.branchId === branchId && !a.subBranchId);
   },
 
   clearSession: () => {
@@ -131,7 +233,6 @@ export const useTenantStore = create<TenantState>((set, get) => ({
       permissions: [],
       activeBranchId: null,
       activeSubBranchId: null,
-      hydrated: true,
     });
   },
 
@@ -139,13 +240,15 @@ export const useTenantStore = create<TenantState>((set, get) => ({
     const { user, activeRole, company, permissions } = get();
     if (!user || !company) return false;
     const mods = company.enabledModules ?? [];
-    const enabled = mods.includes("ALL") || mods.includes(moduleCode);
-    if (!enabled) return false;
-    if (user.isSuperAdmin || activeRole?.slug === "super-admin" || activeRole?.slug === "admin") {
-      return true;
-    }
+    if (!mods.includes("ALL") && !mods.includes(moduleCode)) return false;
+    if (user.isSuperAdmin || activeRole?.slug === "super-admin") return true;
     const perm = permissions.find((p) => p.moduleCode === moduleCode);
-    return Boolean(perm?.canView);
+    if (perm) return Boolean(perm.canView);
+    if (activeRole?.slug === "admin") return true;
+    if (user.linkedClientId) {
+      return ["DASHBOARD", "CLIENTS", "QUOTATIONS", "INVOICES", "PROJECTS", "SUBSCRIPTIONS", "SUPPORT", "LEGAL_SERVICES"].includes(moduleCode);
+    }
+    return false;
   },
 
   getModulePermissions: (moduleCode) => {
@@ -157,23 +260,44 @@ export const useTenantStore = create<TenantState>((set, get) => ({
     if (user.isSuperAdmin || activeRole?.slug === "super-admin") {
       return { canView: true, canCreate: true, canEdit: true, canDelete: true, canApprove: true };
     }
-    if (activeRole?.slug === "admin") {
-      const perm = permissions.find((p) => p.moduleCode === moduleCode);
-      return { canView: true, canCreate: true, canEdit: true, canDelete: true, canApprove: Boolean(perm?.canApprove) };
-    }
     const perm = permissions.find((p) => p.moduleCode === moduleCode);
-    return perm
-      ? {
-          canView: perm.canView,
-          canCreate: perm.canCreate,
-          canEdit: perm.canEdit,
-          canDelete: perm.canDelete,
-          canApprove: perm.canApprove,
-        }
-      : denied;
+    if (perm) {
+      return { canView: perm.canView, canCreate: perm.canCreate, canEdit: perm.canEdit, canDelete: perm.canDelete, canApprove: perm.canApprove };
+    }
+    if (activeRole?.slug === "admin") {
+      return { canView: true, canCreate: true, canEdit: true, canDelete: true, canApprove: false };
+    }
+    return denied;
   },
 }));
 
 export function useModulePermission(moduleCode: string) {
-  return useTenantStore((s) => s.getModulePermissions(moduleCode));
+  const user = useTenantStore((s) => s.user);
+  const activeRole = useTenantStore((s) => s.activeRole);
+  const company = useTenantStore((s) => s.company);
+  const permissions = useTenantStore((s) => s.permissions);
+
+  return useMemo(() => {
+    const denied = { canView: false, canCreate: false, canEdit: false, canDelete: false, canApprove: false };
+    if (!user || !company) return denied;
+    const mods = company.enabledModules ?? [];
+    if (!mods.includes("ALL") && !mods.includes(moduleCode)) return denied;
+    if (user.isSuperAdmin || activeRole?.slug === "super-admin") {
+      return { canView: true, canCreate: true, canEdit: true, canDelete: true, canApprove: true };
+    }
+    const perm = permissions.find((p) => p.moduleCode === moduleCode);
+    if (perm) {
+      return {
+        canView: perm.canView,
+        canCreate: perm.canCreate,
+        canEdit: perm.canEdit,
+        canDelete: perm.canDelete,
+        canApprove: perm.canApprove,
+      };
+    }
+    if (activeRole?.slug === "admin") {
+      return { canView: true, canCreate: true, canEdit: true, canDelete: true, canApprove: false };
+    }
+    return denied;
+  }, [user, activeRole, company, permissions, moduleCode]);
 }

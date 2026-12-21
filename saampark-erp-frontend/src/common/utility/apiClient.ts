@@ -2,6 +2,8 @@ import type { ApiResponse } from "@/common/constants/types";
 import { storageService } from "./storageService";
 
 export const TENANT_TOKEN_KEY = "saampark_tenant_token";
+export const ACTIVE_BRANCH_STORAGE_KEY = "saampark_active_branch";
+export const ACTIVE_SUB_BRANCH_STORAGE_KEY = "saampark_active_sub_branch";
 
 export class ApiError extends Error {
   public readonly status: number;
@@ -58,10 +60,15 @@ async function request<T>(
   const token = options?.skipAuth ? null : (options?.token ?? storageService.getRaw(TENANT_TOKEN_KEY));
   const isFormData = typeof FormData !== "undefined" && options?.body instanceof FormData;
 
+  const activeBranch = options?.skipAuth ? null : storageService.get<string | null>(ACTIVE_BRANCH_STORAGE_KEY, null);
+  const activeSubBranch = options?.skipAuth ? null : storageService.get<string | null>(ACTIVE_SUB_BRANCH_STORAGE_KEY, null);
+
   const headers: Record<string, string> = {
     "X-Tenant-Domain": options?.domain || getTenantDomain(),
     ...(isFormData ? {} : { "Content-Type": "application/json" }),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(activeBranch ? { "X-Active-Branch-Id": activeBranch } : {}),
+    ...(activeSubBranch ? { "X-Active-Sub-Branch-Id": activeSubBranch } : {}),
   };
 
   const res = await fetch(buildUrl(path, options?.params), {
@@ -79,6 +86,22 @@ async function request<T>(
   const payload = (await res.json().catch(() => null)) as ApiResponse<T> | null;
 
   if (!res.ok || !payload?.success) {
+    if (
+      res.status === 401 &&
+      !options?.skipAuth &&
+      typeof window !== "undefined" &&
+      !window.location.pathname.startsWith("/auth/callback") &&
+      !window.location.pathname.startsWith("/public") &&
+      !window.location.pathname.startsWith("/proposals")
+    ) {
+      storageService.remove(TENANT_TOKEN_KEY);
+      storageService.remove("saampark_tenant_user");
+      storageService.remove("saampark_tenant_role");
+      storageService.remove("saampark_tenant_company");
+      storageService.remove("saampark_tenant_perms");
+      const loginUrl = process.env.NEXT_PUBLIC_GROUP_LOGIN_URL || "http://localhost:3000/login";
+      window.location.href = loginUrl;
+    }
     throw new ApiError(
       res.status,
       payload?.message || `Request failed (${res.status})`,

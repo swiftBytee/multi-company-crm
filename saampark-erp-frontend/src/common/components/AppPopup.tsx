@@ -42,7 +42,7 @@ export function AppPopup({
 }: AppPopupProps) {
   return (
     <Dialog open={visible} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent hideClose={hideClose} className={cn(sizeMap[size], "overflow-hidden")}>
+      <DialogContent hideClose={hideClose} className={cn(sizeMap[size], "overflow-visible")}>
         <DialogHeader className="bg-muted/40 shrink-0">
           <DialogTitle>{title}</DialogTitle>
           {subtitle && <DialogDescription>{subtitle}</DialogDescription>}

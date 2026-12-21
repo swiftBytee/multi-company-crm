@@ -6,11 +6,11 @@ import type { QuotationFormValues, QuotationRecord } from "../schemas/quotation.
 
 export const QUOTATIONS_KEY = ["erp-quotations"] as const;
 
-export function useQuotations(docType?: string) {
+export function useQuotations(docType?: string, financialYear?: string) {
   return useQuery({
-    queryKey: [...QUOTATIONS_KEY, docType],
+    queryKey: [...QUOTATIONS_KEY, docType, financialYear],
     queryFn: async () =>
-      (await apiClient.get<QuotationRecord[]>("/api/sales/quotations", { docType: docType || undefined })).data,
+      (await apiClient.get<QuotationRecord[]>("/api/sales/quotations", { docType: docType || undefined, financialYear: financialYear && financialYear !== "ALL" ? financialYear : undefined })).data,
   });
 }
 
@@ -29,12 +29,47 @@ export function useCreateQuotation() {
       (
         await apiClient.post<QuotationRecord>("/api/sales/quotations", {
           ...v,
+          subBranchId: v.subBranchId || null,
           billingProfileId: v.billingProfileId || null,
           clientId: v.clientId || null,
           leadId: v.leadId || null,
+          invoiceId: v.invoiceId || null,
           items: v.items.map((it) => ({ ...it, planId: it.planId || null })),
         })
       ).data,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: QUOTATIONS_KEY });
+      qc.invalidateQueries({ queryKey: ["erp-invoices"] });
+      qc.invalidateQueries({ queryKey: ["erp-invoice-detail"] });
+    },
+  });
+}
+
+export function useUpdateQuotation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, values }: { id: string; values: QuotationFormValues }) =>
+      (
+        await apiClient.patch<QuotationRecord>(`/api/sales/quotations/${id}`, {
+          billingType: values.billingType,
+          validUntil: values.validUntil,
+          discountType: values.discountType,
+          discountValue: values.discountValue,
+          termsNotes: values.termsNotes || null,
+          items: values.items.map((it) => ({ ...it, planId: it.planId || null })),
+        })
+      ).data,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: QUOTATIONS_KEY });
+      qc.invalidateQueries({ queryKey: ["erp-quotation-detail"] });
+    },
+  });
+}
+
+export function useDeleteQuotation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => apiClient.delete(`/api/sales/quotations/${id}`),
     onSuccess: () => qc.invalidateQueries({ queryKey: QUOTATIONS_KEY }),
   });
 }

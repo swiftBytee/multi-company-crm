@@ -8,6 +8,7 @@ import { apiClient } from "@/common/utility/apiClient";
 import { Button } from "@/common/components/ui/button";
 import { Textarea } from "@/common/components/ui/textarea";
 import { StatusBadge } from "@/common/components/StatusBadge";
+import { DocumentPreviewSkeleton } from "@/common/components/Skeleton";
 
 interface PublicQuote {
   quotationNo: string;
@@ -44,7 +45,7 @@ export function PublicProposalIndex({ token }: { token: string }) {
     <div className="min-h-screen bg-background p-4 flex items-center justify-center">
       <div className="surface-card max-w-2xl w-full p-6 space-y-4">
         {isLoading ? (
-          <p className="text-xs text-muted-foreground text-center py-8">Loading proposal...</p>
+          <DocumentPreviewSkeleton />
         ) : error || !data ? (
           <p className="text-xs text-danger text-center py-8">{error instanceof Error ? error.message : "Invalid proposal link"}</p>
         ) : (

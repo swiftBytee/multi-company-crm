@@ -7,6 +7,7 @@ export interface PostOfficeItem {
   name: string;
   branchType: string;
   block: string;
+  policeStation?: string;
   district: string;
   state: string;
 }
@@ -14,6 +15,8 @@ export interface PostOfficeItem {
 export interface PincodeLookupResult {
   pincode: string;
   city: string;
+  policeStation?: string;
+  policeStations?: string[];
   district: string;
   state: string;
   stateCode: string;
@@ -25,6 +28,7 @@ export function usePincodeLookup() {
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [postOffices, setPostOffices] = React.useState<PostOfficeItem[]>([]);
+  const [policeStations, setPoliceStations] = React.useState<string[]>([]);
   const lastFetchedRef = React.useRef<string>("");
 
   const lookup = React.useCallback(async (rawPincode: string): Promise<PincodeLookupResult | null> => {
@@ -42,10 +46,23 @@ export function usePincodeLookup() {
     try {
       const res = await apiClient.get<PincodeLookupResult>(`/api/org/pincode/${pin}`);
       lastFetchedRef.current = pin;
-      setPostOffices(res.data.postOffices ?? []);
+      const pos = res.data.postOffices ?? [];
+      setPostOffices(pos);
+      const blocks =
+        res.data.policeStations && res.data.policeStations.length > 0
+          ? res.data.policeStations
+          : Array.from(
+              new Set(
+                pos
+                  .map((p) => (p.policeStation || (p.block && p.block !== "NA" ? p.block : p.district) || "").trim())
+                  .filter(Boolean)
+              )
+            ).sort((a, b) => a.localeCompare(b));
+      setPoliceStations(blocks);
       return res.data;
     } catch (err) {
       setPostOffices([]);
+      setPoliceStations([]);
       setError(err instanceof Error ? err.message : "Unable to look up pincode");
       return null;
     } finally {
@@ -56,8 +73,9 @@ export function usePincodeLookup() {
   const resetLookup = React.useCallback(() => {
     lastFetchedRef.current = "";
     setPostOffices([]);
+    setPoliceStations([]);
     setError(null);
   }, []);
 
-  return { lookup, resetLookup, loading, error, postOffices };
+  return { lookup, loading, error, postOffices, policeStations, resetLookup };
 }

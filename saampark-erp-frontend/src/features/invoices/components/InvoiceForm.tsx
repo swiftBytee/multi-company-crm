@@ -22,8 +22,8 @@ import { useKeyboardShortcuts } from "@/common/hooks/useKeyboardShortcuts";
 import { useTenantStore } from "@/store/useTenantStore";
 import { invoiceSchema, type InvoiceFormValues } from "../schemas/invoice.schema";
 import { emptyInvoiceItem, INVOICE_SOURCE_TABS, makeInvoiceDefaults } from "../constants/invoiceFormDefaults";
-import { useBillableSources, useCreateInvoice } from "../hooks/useInvoices";
-import { InvoiceItemRow } from "./InvoiceItemRow";
+import { useBillableSources, useCreateInvoice, useInvoiceById, useUpdateInvoice } from "../hooks/useInvoices";
+import { InvoiceItemRow, type InvoiceServiceOpt } from "./InvoiceItemRow";
 
 export interface InvoicePrefill {
   sourceType?: InvoiceFormValues["sourceType"];
@@ -43,22 +43,30 @@ const addDaysIso = (days: number) => new Date(Date.now() + days * 86400000).toIS
 
 export function InvoiceForm({
   visible,
+  editId,
   onClose,
   prefill,
 }: {
   visible: boolean;
+  editId?: string | null;
   onClose: () => void;
   prefill?: InvoicePrefill | null;
 }) {
   const formRef = React.useRef<HTMLFormElement>(null);
   const activeBranchId = useTenantStore((s) => s.activeBranchId);
+  const activeSubBranchId = useTenantStore((s) => s.activeSubBranchId);
   const createMut = useCreateInvoice();
+  const updateMut = useUpdateInvoice();
+  const isEditing = Boolean(editId);
+  const { data: editDetail, isLoading: loadingEdit } = useInvoiceById(visible && editId ? editId : null);
   const appliedPrefillRef = React.useRef(false);
+  const initializedOpenRef = React.useRef(false);
+  const hydratedEditIdRef = React.useRef<string | null>(null);
 
   const { data: branches = [] } = useQuery({
     queryKey: ["topbar-branches"],
     enabled: visible,
-    queryFn: async () => (await apiClient.get<Array<{ id: string; name: string; branchCode: string }>>("/api/org/branches")).data,
+    queryFn: async () => (await apiClient.get<Array<{ id: string; name: string; branchCode: string; subBranches?: Array<{ id: string; name: string; subBranchCode: string }> }>>("/api/org/branches")).data,
   });
   const { data: profiles = [] } = useQuery({
     queryKey: ["settings-billing"],
@@ -79,20 +87,30 @@ export function InvoiceForm({
   const { data: globalServices = [] } = useQuery({
     queryKey: ["erp-services"],
     enabled: visible,
-    queryFn: async () => (await apiClient.get<Array<{ id: string; name: string; code: string; hsnSacCode: string | null; gstRate: number | string }>>("/api/services")).data,
+    queryFn: async () => (await apiClient.get<InvoiceServiceOpt[]>("/api/services")).data,
   });
   const { data: globalTasks = [] } = useQuery({
     queryKey: ["srv-tasks"],
     enabled: visible,
     queryFn: async () => (await apiClient.get<Array<{ id: string; code: string; name: string; defaultUnitLabel: string }>>("/api/services/deliverable-tasks")).data,
   });
+  const { data: categories = [] } = useQuery({
+    queryKey: ["srv-categories"],
+    enabled: visible,
+    queryFn: async () => (await apiClient.get<Array<{ id: string; name: string; slug: string }>>("/api/services/categories")).data,
+  });
+  const { data: units = [] } = useQuery({
+    queryKey: ["org-units"],
+    enabled: visible,
+    queryFn: async () => (await apiClient.get<Array<{ id: string; name: string; code: string }>>("/api/org/units")).data,
+  });
   const { data: teams = [] } = useQuery({
     queryKey: ["rbac-teams"],
     enabled: visible,
     queryFn: async () => (await apiClient.get<Array<{ id: string; name: string }>>("/api/rbac/teams")).data,
   });
-  const [advSplitAmt, setAdvSplitAmt] = React.useState<string>("5998");
-  const [remMonthsCount, setRemMonthsCount] = React.useState<number>(10);
+  const [advSplitAmt, setAdvSplitAmt] = React.useState<string>("");
+  const [remMonthsCount, setRemMonthsCount] = React.useState<string>("");
 
   const { control, register, handleSubmit, reset, watch, setValue } = useForm<InvoiceFormValues>({
     resolver: zodResolver(invoiceSchema),
@@ -132,12 +150,19 @@ export function InvoiceForm({
 
   React.useEffect(() => {
     if (!visible) {
+      initializedOpenRef.current = false;
       appliedPrefillRef.current = false;
+      hydratedEditIdRef.current = null;
       return;
     }
+    if (isEditing) return;
+    if (initializedOpenRef.current) return;
+    initializedOpenRef.current = true;
+
     const base = makeInvoiceDefaults(activeBranchId || branches[0]?.id || "", profiles[0]?.id || "");
     reset({
       ...base,
+      subBranchId: activeSubBranchId || "",
       ...(prefill?.sourceType ? { sourceType: prefill.sourceType } : {}),
       ...(prefill?.clientId ? { clientId: prefill.clientId } : {}),
       ...(prefill?.projectId ? { projectId: prefill.projectId } : {}),
@@ -145,7 +170,100 @@ export function InvoiceForm({
       ...(prefill?.quotationId ? { quotationId: prefill.quotationId } : {}),
       ...(prefill?.legalRecordId ? { legalRecordId: prefill.legalRecordId } : {}),
     });
-  }, [visible, activeBranchId, branches, profiles, prefill, reset]);
+  }, [visible, isEditing, activeBranchId, activeSubBranchId, branches, profiles, prefill, reset]);
+
+  // Hydrate ALL invoice fields when opening in Full Edit Mode (only before payment!)
+  React.useEffect(() => {
+    if (!visible || !editId || !editDetail) return;
+    if (hydratedEditIdRef.current === editDetail.id) return;
+    hydratedEditIdRef.current = editDetail.id;
+
+    const raw = editDetail as unknown as {
+      branchId?: string;
+      subBranchId?: string | null;
+      billingProfileId?: string;
+      clientId?: string;
+      projectId?: string | null;
+      engagementId?: string | null;
+      quotationId?: string | null;
+      legalRecordId?: string | null;
+      primaryCategoryId?: string | null;
+      referredByUserId?: string | null;
+      items: Array<{
+        itemType?: string;
+        serviceId?: string | null;
+        deliverableTaskId?: string | null;
+        description: string;
+        hsnSacCode?: string | null;
+        unitLabel?: string | null;
+        quantity: number;
+        unitRate: number | string;
+        discountAmount?: number | string;
+        gstRate: number | string;
+      }>;
+    };
+
+    const existingSplits = Array.isArray(editDetail.paymentScheduleJson)
+      ? editDetail.paymentScheduleJson.map((sp) => ({
+          label: sp.label,
+          dueDate: String(sp.dueDate || "").slice(0, 10),
+          amount: Number(sp.amount || 0),
+          notes: sp.notes || "",
+        }))
+      : [];
+
+    reset({
+      ...makeInvoiceDefaults(raw.branchId || editDetail.branch?.id || "", raw.billingProfileId || editDetail.billingProfile?.id || ""),
+      sourceType: editDetail.sourceType,
+      billingType: editDetail.billingType,
+      branchId: raw.branchId || editDetail.branch?.id || "",
+      subBranchId: raw.subBranchId || editDetail.subBranch?.id || "",
+      billingProfileId: raw.billingProfileId || editDetail.billingProfile?.id || "",
+      clientId: raw.clientId || editDetail.client?.id || "",
+      primaryCategoryId: raw.primaryCategoryId || editDetail.primaryCategory?.id || categories[0]?.id || "",
+      projectId: raw.projectId || editDetail.project?.id || "",
+      engagementId: raw.engagementId || editDetail.engagement?.id || "",
+      quotationId: raw.quotationId || editDetail.quotation?.id || "",
+      legalRecordId: raw.legalRecordId || editDetail.legalRecord?.id || "",
+      autoProvisionDelivery: false,
+      dueDate: String(editDetail.dueDate).slice(0, 10),
+      discountType: editDetail.discountType === "PERCENTAGE" ? "PERCENTAGE" : "FLAT",
+      discountValue: Number(editDetail.discountValue || 0),
+      notes: editDetail.notes || "",
+      isReferred: Boolean(editDetail.isReferred),
+      referredByUserId: raw.referredByUserId || editDetail.referredByUser?.id || "",
+      externalReferrerName: editDetail.externalReferrerName || "",
+      externalReferrerPhone: editDetail.externalReferrerPhone || "",
+      referralScope: editDetail.referralScope === "RECURRING_ALL_INVOICES" ? "RECURRING_ALL_INVOICES" : "FIRST_INVOICE_ONLY",
+      referralBasis: editDetail.referralBasis === "PRE_GST_BASE" ? "PRE_GST_BASE" : "GRAND_TOTAL",
+      referralCommissionType: editDetail.referralCommissionType === "FIXED" ? "FIXED" : "PERCENTAGE",
+      referralCommissionRate: Number(editDetail.referralCommissionRate || 0),
+      referralNotes: editDetail.referralNotes || "",
+      paymentSplits: existingSplits,
+      items: (raw.items ?? []).map((it) => ({
+        itemType: (["SERVICE", "PROJECT", "DIGITAL_MARKETING", "LEGAL", "CUSTOM"].includes(it.itemType || "") ? it.itemType : "CUSTOM") as InvoiceFormValues["items"][number]["itemType"],
+        serviceId: it.serviceId || "",
+        deliverableTaskId: it.deliverableTaskId || "",
+        description: it.description,
+        hsnSacCode: editDetail.billingType === "NON_GST" ? "" : (it.hsnSacCode || ""),
+        unitLabel: it.unitLabel || "Nos",
+        quantity: Math.max(1, Number(it.quantity || 1)),
+        unitRate: Number(it.unitRate || 0),
+        discountAmount: Number(it.discountAmount || 0),
+        gstRate: editDetail.billingType === "NON_GST" ? 0 : Number(it.gstRate || 0),
+      })),
+    });
+  }, [visible, editId, editDetail, categories, reset]);
+
+  React.useEffect(() => {
+    if (!visible || isEditing) return;
+    if (!watch("branchId") && (activeBranchId || branches[0]?.id)) {
+      setValue("branchId", activeBranchId || branches[0].id);
+    }
+    if (!watch("billingProfileId") && profiles[0]?.id) {
+      setValue("billingProfileId", profiles[0].id);
+    }
+  }, [visible, isEditing, activeBranchId, branches, profiles, watch, setValue]);
 
   const applyProject = React.useCallback(
     (pid: string) => {
@@ -164,6 +282,7 @@ export function InvoiceForm({
           deliverableTaskId: "",
           description: `${proj.projectCode}: ${proj.title}${milestoneDesc}`,
           hsnSacCode: "998314",
+          unitLabel: "Project",
           quantity: 1,
           unitRate: rate,
           discountAmount: 0,
@@ -191,6 +310,7 @@ export function InvoiceForm({
             deliverableTaskId: "",
             description: `${eng.engagementCode} — ${eng.service.name}${eng.plan ? ` (${eng.plan.name})` : ""} • ${firstUnpaid.label}`,
             hsnSacCode: eng.service.hsnSacCode || "998365",
+            unitLabel: "Monthly",
             quantity: 1,
             unitRate: Number(firstUnpaid.baseAmount),
             discountAmount: 0,
@@ -206,6 +326,7 @@ export function InvoiceForm({
             deliverableTaskId: "",
             description: `${eng.engagementCode} — ${eng.service.name}${eng.plan ? ` (${eng.plan.name})` : ""}`,
             hsnSacCode: eng.service.hsnSacCode || "998365",
+            unitLabel: "Monthly",
             quantity: 1,
             unitRate: Number(eng.unitCyclePrice || 0),
             discountAmount: 0,
@@ -232,6 +353,7 @@ export function InvoiceForm({
           deliverableTaskId: "",
           description: it.description,
           hsnSacCode: it.service?.hsnSacCode || "998314",
+          unitLabel: "Nos",
           quantity: Math.max(1, it.durationCycles),
           unitRate: Number(it.unitPrice) + (it.durationCycles === 1 ? Number(it.setupFee || 0) : 0),
           discountAmount: Number(it.discountAmount || 0),
@@ -258,6 +380,7 @@ export function InvoiceForm({
           deliverableTaskId: "",
           description: `${rec.recordCode} — ${rec.title} (${rec.category.name} Professional Fee)`,
           hsnSacCode: rec.service?.hsnSacCode || "998211",
+          unitLabel: "Project",
           quantity: 1,
           unitRate: svcFee,
           discountAmount: 0,
@@ -271,6 +394,7 @@ export function InvoiceForm({
           deliverableTaskId: "",
           description: `Statutory Govt Fee / Challan Reimbursement${latestRenewal?.acknowledgmentNo ? ` (ARN: ${latestRenewal.acknowledgmentNo})` : ""}`,
           hsnSacCode: "998211",
+          unitLabel: "Nos",
           quantity: 1,
           unitRate: govtFee,
           discountAmount: 0,
@@ -316,6 +440,7 @@ export function InvoiceForm({
           deliverableTaskId: "",
           description: `${selectedEngagement.engagementCode} — ${selectedEngagement.service.name} • ${ins.label}`,
           hsnSacCode: selectedEngagement.service.hsnSacCode || "998365",
+          unitLabel: "Monthly",
           quantity: 1,
           unitRate: Number(ins.baseAmount),
           discountAmount: 0,
@@ -338,6 +463,7 @@ export function InvoiceForm({
         deliverableTaskId: d.taskMasterId || "",
         description: `${d.title} — ${d.targetCount} ${d.unitLabel} (${cycle.cycleLabel})`,
         hsnSacCode: "998365",
+        unitLabel: d.unitLabel || "Nos",
         quantity: d.targetCount,
         unitRate: 0,
         discountAmount: 0,
@@ -405,6 +531,14 @@ export function InvoiceForm({
   };
 
   const onSubmit = async (values: InvoiceFormValues) => {
+    if (!values.primaryCategoryId) {
+      toast.error("Please select an Invoice Category before issuing the invoice.");
+      return;
+    }
+    if (summary.grand <= 0) {
+      toast.error("Invoice Grand Total must be greater than ₹0 — verify line item rates.");
+      return;
+    }
     if (values.paymentSplits.length > 0 && Math.abs(splitDelta) > 1) {
       toast.error(`Split billing total (₹${splitAllocated.toFixed(2)}) must match Grand Total (₹${summary.grand})`);
       return;
@@ -426,6 +560,49 @@ export function InvoiceForm({
           amount: Math.max(0, toNum(sp.amount)),
         })),
       };
+      if (editId) {
+        const updated = await updateMut.mutateAsync({
+          id: editId,
+          body: {
+            sourceType: normalized.sourceType,
+            billingType: normalized.billingType,
+            branchId: normalized.branchId,
+            subBranchId: normalized.subBranchId || null,
+            billingProfileId: normalized.billingProfileId,
+            clientId: normalized.clientId,
+            primaryCategoryId: normalized.primaryCategoryId || null,
+            projectId: normalized.projectId || null,
+            engagementId: normalized.engagementId || null,
+            quotationId: normalized.quotationId || null,
+            legalRecordId: normalized.legalRecordId || null,
+            dueDate: normalized.dueDate,
+            discountType: normalized.discountType,
+            discountValue: normalized.discountValue,
+            notes: normalized.notes || null,
+            isReferred: normalized.isReferred,
+            referredByUserId: normalized.isReferred && normalized.referredByUserId ? normalized.referredByUserId : null,
+            externalReferrerName: normalized.isReferred && !normalized.referredByUserId ? normalized.externalReferrerName || null : null,
+            externalReferrerPhone: normalized.isReferred && !normalized.referredByUserId ? normalized.externalReferrerPhone || null : null,
+            referralScope: normalized.referralScope,
+            referralBasis: normalized.referralBasis,
+            referralCommissionType: normalized.isReferred ? normalized.referralCommissionType : null,
+            referralCommissionRate: normalized.isReferred ? normalized.referralCommissionRate : null,
+            referralNotes: normalized.referralNotes || null,
+            paymentSplits: normalized.paymentSplits,
+            items: normalized.items.map((it) => ({
+              ...it,
+              hsnSacCode: normalized.billingType === "NON_GST" ? null : (it.hsnSacCode || null),
+              unitLabel: it.unitLabel || "Nos",
+              serviceId: it.serviceId || null,
+              deliverableTaskId: it.deliverableTaskId || null,
+            })),
+          },
+        });
+        toast.success(`Invoice ${updated.invoiceNo} fully updated (₹${Number(updated.grandTotal).toLocaleString("en-IN")})`);
+        onClose();
+        return;
+      }
+
       const inv = await createMut.mutateAsync(normalized);
       const extras: string[] = [];
       if (inv.autoCreated?.project) extras.push(`Auto-added Project ${inv.autoCreated.project.projectCode}`);
@@ -436,7 +613,7 @@ export function InvoiceForm({
       );
       onClose();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to create invoice");
+      toast.error(err instanceof Error ? err.message : editId ? "Failed to update invoice" : "Failed to create invoice");
     }
   };
 
@@ -451,8 +628,8 @@ export function InvoiceForm({
     <AppPopup
       visible={visible}
       onClose={onClose}
-      title="Issue GST / Non-GST Invoice (Multi-Source & Split Billing)"
-      subtitle="Bill Projects, Digital Marketing Subscriptions/Deliverables, Quotations, Legal Services or Custom items — with auto-delivery sync & split milestones."
+      title={isEditing ? `Full Edit Invoice — ${editDetail?.invoiceNo || "Loading..."}` : "Issue GST / Non-GST Invoice (Multi-Source & Split Billing)"}
+      subtitle={isEditing ? "Fully editable before any payment is recorded (Client, Tax Mode, Category, Line Items, Units, Splits & Referrals)." : "Bill Projects, Digital Marketing Subscriptions/Deliverables, Quotations, Legal Services or Custom items — with auto-delivery sync & split milestones."}
       size="full"
       footer={
         <>
@@ -468,15 +645,15 @@ export function InvoiceForm({
             <span className="text-primary">• Grand Total: ₹{summary.grand.toLocaleString("en-IN")}</span>
             {isReferred && <Badge tone="purple">Referral: ₹{summary.refAmt.toFixed(2)}</Badge>}
           </div>
-          <Button onClick={() => formRef.current?.requestSubmit()} isLoading={createMut.isPending}>
-            Issue Invoice
+          <Button onClick={() => formRef.current?.requestSubmit()} isLoading={createMut.isPending || updateMut.isPending} disabled={loadingEdit}>
+            {isEditing ? "Save Full Invoice Changes" : "Issue Invoice"}
           </Button>
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
         </>
       }
     >
       <form ref={formRef} onSubmit={handleSubmit(onSubmit, onInvalid)} className="relative space-y-4">
-        <LoadOverlay visible={createMut.isPending} />
+        <LoadOverlay visible={createMut.isPending || updateMut.isPending || loadingEdit} />
 
         {/* Step 1: Client & Header */}
         <SectionHeading
@@ -508,6 +685,15 @@ export function InvoiceForm({
             />
           </div>
           <div>
+            <Label required>Invoice Category (Required)</Label>
+            <FormSearchableSelect
+              name="primaryCategoryId"
+              control={control}
+              options={categories.map((c) => ({ value: c.id, label: c.name }))}
+              placeholder="Choose category (required)..."
+            />
+          </div>
+          <div>
             <Label required>Billing Type</Label>
             <FormSearchableSelect
               name="billingType"
@@ -521,10 +707,15 @@ export function InvoiceForm({
           </div>
           <div>
             <Label required>Branch</Label>
+            <FormSearchableSelect name="branchId" control={control} options={branches.map((b) => ({ value: b.id, label: b.name, badge: b.branchCode }))} />
+          </div>
+          <div>
+            <Label>Sub-Branch (Optional)</Label>
             <FormSearchableSelect
-              name="branchId"
+              name="subBranchId"
               control={control}
-              options={branches.map((b) => ({ value: b.id, label: b.name, badge: b.branchCode }))}
+              options={(branches.find((b) => b.id === watch("branchId"))?.subBranches ?? []).map((sb) => ({ value: sb.id, label: sb.name, badge: sb.subBranchCode }))}
+              placeholder="Entire branch..."
             />
           </div>
           <div>
@@ -538,21 +729,6 @@ export function InvoiceForm({
           <div>
             <Label required>Due Date</Label>
             <Input type="date" {...register("dueDate")} />
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <Label>Header Discount</Label>
-              <FormSearchableSelect
-                name="discountType"
-                control={control}
-                isClearable={false}
-                options={[{ value: "FLAT", label: "Flat ₹" }, { value: "PERCENTAGE", label: "%" }]}
-              />
-            </div>
-            <div>
-              <Label>Discount Val</Label>
-              <Input type="number" step="0.01" min={0} {...register("discountValue", { valueAsNumber: true })} />
-            </div>
           </div>
         </div>
 
@@ -591,6 +767,7 @@ export function InvoiceForm({
             })}
           </div>
 
+          {!isEditing && (
           <div className="space-y-2.5">
             <label className="inline-flex items-center gap-2 text-xs font-semibold text-foreground cursor-pointer">
               <input type="checkbox" {...register("autoProvisionDelivery")} className="accent-primary" />
@@ -617,8 +794,13 @@ export function InvoiceForm({
                   placeholder="Optional team pod..."
                 />
               </div>
+              <div>
+                <Label>Service / Plan Start Date (Can Be Future)</Label>
+                <Input type="date" {...register("serviceStartDate")} />
+              </div>
             </div>
           </div>
+          )}
 
           {sourceType !== "DIRECT" && !clientId && (
             <p className="text-xs text-amber-600 font-semibold">
@@ -761,9 +943,18 @@ export function InvoiceForm({
           <table className="w-full text-xs">
             <thead className="bg-muted border-b border-border">
               <tr>
-                <th className="p-2 text-left">Catalog (Service / DM Task)</th>
+                <th className="p-2 text-left">
+                  {sourceType === "PROJECT"
+                    ? "Project Service"
+                    : sourceType === "SUBSCRIPTION_DM"
+                      ? "DM Task / Subscription"
+                      : sourceType === "LEGAL_SERVICE"
+                        ? "Legal Service"
+                        : "Catalog Item"}
+                </th>
                 <th className="p-2 text-left">Description *</th>
-                <th className="p-2 text-left">HSN/SAC</th>
+                {billingType === "GST" && <th className="p-2 text-left">HSN/SAC</th>}
+                <th className="p-2 text-left">Unit</th>
                 <th className="p-2 text-left">Qty</th>
                 <th className="p-2 text-left">Rate (₹)</th>
                 <th className="p-2 text-left">Disc (₹)</th>
@@ -782,13 +973,44 @@ export function InvoiceForm({
                   setValue={setValue}
                   remove={remove}
                   canRemove={fields.length > 1}
+                  sourceType={sourceType}
                   billingType={billingType}
                   services={servicesList}
                   deliverableTasks={tasksList}
+                  units={units}
                 />
               ))}
             </tbody>
           </table>
+        </div>
+
+        {/* Header Discount & Invoice Totals Bar directly below Line Items */}
+        <div className="p-3 rounded-sm border border-border bg-muted/25 flex flex-wrap items-end justify-between gap-3">
+          <div className="flex flex-wrap items-end gap-2.5">
+            <div className="w-36">
+              <Label>Header Discount</Label>
+              <FormSearchableSelect
+                name="discountType"
+                control={control}
+                isClearable={false}
+                options={[{ value: "FLAT", label: "Flat ₹" }, { value: "PERCENTAGE", label: "%" }]}
+              />
+            </div>
+            <div className="w-32">
+              <Label>Discount Val</Label>
+              <Input type="number" step="0.01" min={0} {...register("discountValue", { valueAsNumber: true })} />
+            </div>
+          </div>
+          <div className="text-xs font-mono space-y-0.5 text-right">
+            <p className="text-muted-foreground">Subtotal: <strong className="text-foreground">₹{summary.sub.toFixed(2)}</strong></p>
+            {summary.disc > 0 && <p className="text-rose-600 font-semibold">Discount: -₹{summary.disc.toFixed(2)}</p>}
+            {billingType === "GST" && (
+              <p className="text-muted-foreground">
+                {isIntraState ? `CGST ₹${summary.cgst.toFixed(2)} + SGST ₹${summary.sgst.toFixed(2)}` : `IGST ₹${summary.igst.toFixed(2)}`}
+              </p>
+            )}
+            <p className="text-sm font-black text-primary">Grand Total: ₹{summary.grand.toLocaleString("en-IN")}</p>
+          </div>
         </div>
 
         {/* Step 4: Split Billing Schedule (Prints Directly on Invoice!) */}
@@ -838,43 +1060,45 @@ export function InvoiceForm({
             </div>
           }
         />
-        <div className="p-2.5 border border-dashed border-border rounded-sm bg-muted/15 flex flex-wrap items-end gap-2 text-xs">
-          <div className="w-36">
-            <Label>Advance Now (₹)</Label>
-            <Input type="number" min={0} value={advSplitAmt} onChange={(e) => setAdvSplitAmt(e.target.value)} placeholder="5998" />
+        {sourceType === "SUBSCRIPTION_DM" && (
+          <div className="p-2.5 border border-dashed border-border rounded-sm bg-muted/15 flex flex-wrap items-end gap-2 text-xs">
+            <div className="w-40">
+              <Label>Advance Now (₹)</Label>
+              <Input type="number" min={0} value={advSplitAmt} onChange={(e) => setAdvSplitAmt(e.target.value)} placeholder="e.g. Advance ₹" />
+            </div>
+            <div className="w-40">
+              <Label>Remaining Months</Label>
+              <Input type="number" min={1} max={36} value={remMonthsCount} onChange={(e) => setRemMonthsCount(e.target.value)} placeholder="e.g. 10" />
+            </div>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                if (summary.grand <= 0) return toast.error("Enter line items first");
+                const adv = Math.min(summary.grand, Math.max(0, Number(advSplitAmt) || 0));
+                const rem = Math.round((summary.grand - adv) * 100) / 100;
+                const n = Math.max(1, Number(remMonthsCount) || 1);
+                const per = Math.floor((rem / n) * 100) / 100;
+                const rows: Array<{ label: string; dueDate: string; amount: number; notes: string }> = [];
+                if (adv > 0) {
+                  rows.push({ label: "Advance Payment (Now)", dueDate: addDaysIso(0), amount: adv, notes: "" });
+                }
+                let left = rem;
+                for (let k = 1; k <= n && rem > 0; k++) {
+                  const amt = k === n ? Math.round(left * 100) / 100 : per;
+                  left = Math.round((left - amt) * 100) / 100;
+                  const d = new Date();
+                  d.setMonth(d.getMonth() + k);
+                  rows.push({ label: `Monthly Installment #${k} of ${n}`, dueDate: d.toISOString().slice(0, 10), amount: amt, notes: "" });
+                }
+                replaceSplits(rows);
+                toast.success(`Generated ${rows.length} monthly installments totaling ₹${summary.grand.toLocaleString("en-IN")}`);
+              }}
+            >
+              <SplitSquareHorizontal size={12} /> Generate Monthly Splits
+            </Button>
           </div>
-          <div className="w-36">
-            <Label>Remaining Months</Label>
-            <Input type="number" min={1} max={36} value={remMonthsCount} onChange={(e) => setRemMonthsCount(Math.max(1, Number(e.target.value) || 1))} />
-          </div>
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => {
-              if (summary.grand <= 0) return toast.error("Enter line items first");
-              const adv = Math.min(summary.grand, Math.max(0, Number(advSplitAmt) || 0));
-              const rem = Math.round((summary.grand - adv) * 100) / 100;
-              const n = Math.max(1, remMonthsCount);
-              const per = Math.floor((rem / n) * 100) / 100;
-              const rows: Array<{ label: string; dueDate: string; amount: number; notes: string }> = [];
-              if (adv > 0) {
-                rows.push({ label: "Advance Payment (Now)", dueDate: addDaysIso(0), amount: adv, notes: "" });
-              }
-              let left = rem;
-              for (let k = 1; k <= n && rem > 0; k++) {
-                const amt = k === n ? Math.round(left * 100) / 100 : per;
-                left = Math.round((left - amt) * 100) / 100;
-                const d = new Date();
-                d.setMonth(d.getMonth() + k);
-                rows.push({ label: `Monthly Installment #${k} of ${n}`, dueDate: d.toISOString().slice(0, 10), amount: amt, notes: "" });
-              }
-              replaceSplits(rows);
-              toast.success(`Generated ${rows.length} split billing milestones totaling ₹${summary.grand.toLocaleString("en-IN")}`);
-            }}
-          >
-            <SplitSquareHorizontal size={12} /> Generate Advance + Monthly Splits
-          </Button>
-        </div>
+        )}
 
         {splitFields.length > 0 && (
           <div className="p-3 border border-border rounded-sm bg-muted/20 space-y-2">

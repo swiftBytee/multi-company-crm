@@ -1,4 +1,4 @@
-import type { BranchFormValues } from "../schemas/branch.schema";
+import type { BranchFormValues, SubBranchFormValues } from "../schemas/branch.schema";
 
 export const branchFormDefaults: BranchFormValues = {
   branchCode: "",
@@ -19,4 +19,27 @@ export const branchFormDefaults: BranchFormValues = {
   enforceStrictGeofence: true,
   isHeadOffice: false,
   useParentTheme: true,
+};
+
+export const subBranchFormDefaults: SubBranchFormValues = {
+  branchId: "",
+  subBranchCode: "",
+  name: "",
+  phone: "",
+  email: "",
+  address: "",
+  postOffice: "",
+  policeStation: "",
+  district: "",
+  city: "",
+  state: "West Bengal",
+  stateCode: "19",
+  pincode: "",
+  latitude: undefined,
+  longitude: undefined,
+  geofenceRadiusMeters: 5,
+  useParentGeofence: true,
+  enforceStrictGeofence: true,
+  useParentTheme: true,
+  useParentBillingProfile: false,
 };

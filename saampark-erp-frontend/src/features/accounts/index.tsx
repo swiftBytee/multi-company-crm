@@ -5,10 +5,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { Plus, Wallet } from "lucide-react";
+import { FileText, Plus, Trash2, Upload, Wallet } from "lucide-react";
 import { toast } from "sonner";
-import { apiClient } from "@/common/utility/apiClient";
+import { apiClient, resolveUploadUrl } from "@/common/utility/apiClient";
+import { DataTable } from "@/common/components/DataTable";
 import { Tabs } from "@/common/components/Tabs";
+import { BranchPerformanceTab } from "@/features/reports/components/BranchPerformanceTab";
 import { AppPopup } from "@/common/components/AppPopup";
 import { FormSearchableSelect } from "@/common/components/FormSearchableSelect";
 import { StatusBadge } from "@/common/components/StatusBadge";
@@ -38,6 +40,7 @@ interface ExpenseRow {
   expenseDate: string;
   paymentMode: string;
   approvalStatus: string;
+  billFileUrl?: string | null;
   category: { name: string };
   branch: { name: string };
 }
@@ -74,16 +77,19 @@ const expSchema = z.object({
   expenseDate: z.string().min(8),
   paymentMode: z.string().min(2),
   vendorName: z.string().optional(),
+  financialAccountId: z.string().optional().nullable(),
 });
 type ExpValues = z.infer<typeof expSchema>;
 
 export function AccountsIndex() {
   const qc = useQueryClient();
   const activeBranchId = useTenantStore((s) => s.activeBranchId);
+  const activeFinancialYear = useTenantStore((s) => s.activeFinancialYear);
   const [tab, setTab] = React.useState("accounts");
   const [accOpen, setAccOpen] = React.useState(false);
   const [expOpen, setExpOpen] = React.useState(false);
   const [newCatName, setNewCatName] = React.useState("");
+  const [expBillFile, setExpBillFile] = React.useState<File | null>(null);
 
   const { data: branches = [] } = useQuery({
     queryKey: ["topbar-branches"],
@@ -93,13 +99,13 @@ export function AccountsIndex() {
     queryKey: ["erp-accounts"],
     queryFn: async () => (await apiClient.get<AccountRow[]>("/api/billing/accounts")).data,
   });
-  const { data: expenses = [] } = useQuery({
-    queryKey: ["erp-expenses"],
-    queryFn: async () => (await apiClient.get<ExpenseRow[]>("/api/billing/expenses")).data,
+  const { data: expenses = [], isLoading: loadingExp } = useQuery({
+    queryKey: ["erp-expenses", activeFinancialYear],
+    queryFn: async () => (await apiClient.get<ExpenseRow[]>("/api/billing/expenses", { financialYear: activeFinancialYear !== "ALL" ? activeFinancialYear : undefined })).data,
   });
-  const { data: receipts = [] } = useQuery({
-    queryKey: ["erp-receipts"],
-    queryFn: async () => (await apiClient.get<ReceiptRow[]>("/api/billing/receipts")).data,
+  const { data: receipts = [], isLoading: loadingRcpt } = useQuery({
+    queryKey: ["erp-receipts", activeFinancialYear],
+    queryFn: async () => (await apiClient.get<ReceiptRow[]>("/api/billing/receipts", { financialYear: activeFinancialYear !== "ALL" ? activeFinancialYear : undefined })).data,
   });
   const { data: categories = [] } = useQuery({
     queryKey: ["erp-exp-cats"],
@@ -126,11 +132,35 @@ export function AccountsIndex() {
   });
 
   const createExpMut = useMutation({
-    mutationFn: async (v: ExpValues) => apiClient.post("/api/billing/expenses", v),
+    mutationFn: async (v: ExpValues) => {
+      const fd = new FormData();
+      fd.append("branchId", v.branchId);
+      fd.append("categoryId", v.categoryId);
+      fd.append("title", v.title);
+      fd.append("amount", String(v.amount));
+      fd.append("gstInputAmount", String(v.gstInputAmount || 0));
+      fd.append("expenseDate", v.expenseDate);
+      fd.append("paymentMode", v.paymentMode);
+      if (v.vendorName) fd.append("vendorName", v.vendorName);
+      if (v.financialAccountId) fd.append("financialAccountId", v.financialAccountId);
+      if (expBillFile) fd.append("billFile", expBillFile);
+      return apiClient.post("/api/billing/expenses", fd);
+    },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["erp-expenses"] });
-      toast.success("Expense recorded");
+      qc.invalidateQueries({ queryKey: ["erp-accounts"] });
+      toast.success("Expense recorded & account ledger synced");
       setExpOpen(false);
+      setExpBillFile(null);
+    },
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Failed"),
+  });
+
+  const deleteExpMut = useMutation({
+    mutationFn: async (id: string) => apiClient.delete(`/api/billing/expenses/${id}`),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["erp-expenses"] });
+      toast.success("Expense moved to Recycle Bin");
     },
     onError: (e) => toast.error(e instanceof Error ? e.message : "Failed"),
   });
@@ -173,6 +203,7 @@ export function AccountsIndex() {
           { id: "accounts", label: `Bank & Cash Accounts (${accounts.length})` },
           { id: "expenses", label: `Company Expenses (${expenses.length})` },
           { id: "receipts", label: `Payment Receipts (${receipts.length})` },
+          { id: "performance", label: "Branch & Sub-Branch Performance" },
         ]}
       />
 
@@ -207,7 +238,41 @@ export function AccountsIndex() {
         </div>
       )}
 
+      {tab === "performance" && <BranchPerformanceTab />}
+
       {tab === "expenses" && (
+        <DataTable
+          data={expenses}
+          isLoading={loadingExp}
+          exportFilename={`expenses-${activeFinancialYear.replace("/", "-")}.csv`}
+          searchPlaceholder="Search expense code, title, category, branch..."
+          quickFilters={[
+            { id: "category", label: "Categories", options: categories.map((c) => ({ value: c.name, label: c.name })), predicate: (r, val) => r.category.name === val },
+            { id: "status", label: "Statuses", options: ["APPROVED", "PENDING_APPROVAL", "REJECTED"].map((s) => ({ value: s, label: s.replaceAll("_", " ") })), predicate: (r, val) => r.approvalStatus === val },
+            { id: "mode", label: "Modes", options: ["UPI", "NEFT", "BANK_TRANSFER", "CASH", "CARD"].map((m) => ({ value: m, label: m })), predicate: (r, val) => r.paymentMode.toUpperCase().includes(val) },
+          ]}
+          columns={[
+            { accessorKey: "expenseCode", header: "Code", cell: ({ row }) => <span className="font-mono font-bold">{row.original.expenseCode}</span> },
+            { accessorKey: "title", header: "Expense & Branch", cell: ({ row }) => <div><p className="font-bold">{row.original.title}</p><p className="text-[11px] text-muted-foreground">{row.original.category.name} • {row.original.branch.name}</p></div> },
+            { accessorKey: "expenseDate", header: "Date", cell: ({ row }) => <span className="font-mono">{String(row.original.expenseDate).slice(0, 10)}</span> },
+            { accessorKey: "paymentMode", header: "Mode", cell: ({ row }) => <Badge tone="blue">{row.original.paymentMode}</Badge> },
+            { accessorKey: "amount", header: "Amount", cell: ({ row }) => <span className="font-mono font-bold text-rose-600">₹{Number(row.original.amount).toLocaleString("en-IN")}</span> },
+            {
+              accessorKey: "approvalStatus",
+              header: "Status & Bill",
+              cell: ({ row }) => (
+                <div className="inline-flex items-center gap-1.5">
+                  <StatusBadge status={row.original.approvalStatus} />
+                  {row.original.billFileUrl && <a href={resolveUploadUrl(row.original.billFileUrl)} target="_blank" rel="noreferrer" className="text-primary hover:underline" title="View Vendor Bill"><FileText size={13} /></a>}
+                  <button type="button" onClick={() => deleteExpMut.mutate(row.original.id)} className="text-muted-foreground hover:text-danger cursor-pointer" title="Move to Recycle Bin"><Trash2 size={13} /></button>
+                </div>
+              ),
+            },
+          ]}
+        />
+      )}
+
+      {false && (
         <div className="surface-card overflow-x-auto">
           <table className="w-full text-xs">
             <thead className="bg-muted border-b border-border">
@@ -220,7 +285,13 @@ export function AccountsIndex() {
                   <td className="p-2.5"><p className="font-bold">{e.title}</p><p className="text-[11px] text-muted-foreground">{e.category.name} • {e.branch.name}</p></td>
                   <td className="p-2.5">{String(e.expenseDate).slice(0, 10)}</td>
                   <td className="p-2.5 text-right font-bold">₹{Number(e.amount).toLocaleString("en-IN")}</td>
-                  <td className="p-2.5 text-center"><StatusBadge status={e.approvalStatus} /></td>
+                  <td className="p-2.5 text-center">
+                    <div className="inline-flex items-center gap-1.5">
+                      <StatusBadge status={e.approvalStatus} />
+                      {e.billFileUrl && <a href={resolveUploadUrl(e.billFileUrl)} target="_blank" rel="noreferrer" className="text-primary hover:underline" title="View Vendor Bill"><FileText size={13} /></a>}
+                      <button type="button" onClick={() => deleteExpMut.mutate(e.id)} className="text-muted-foreground hover:text-danger cursor-pointer" title="Move to Recycle Bin"><Trash2 size={13} /></button>
+                    </div>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -229,6 +300,26 @@ export function AccountsIndex() {
       )}
 
       {tab === "receipts" && (
+        <DataTable
+          data={receipts}
+          isLoading={loadingRcpt}
+          exportFilename={`receipts-${activeFinancialYear.replace("/", "-")}.csv`}
+          searchPlaceholder="Search receipt no, client, invoice, UTR..."
+          quickFilters={[
+            { id: "mode", label: "Payment Modes", options: ["UPI", "NEFT", "IMPS", "BANK_TRANSFER", "CASH", "CHEQUE", "CARD"].map((m) => ({ value: m, label: m })), predicate: (r, val) => r.paymentMode === val },
+            { id: "tax", label: "Tax Types", options: [{ value: "GST", label: "GST" }, { value: "NON_GST", label: "Non-GST" }], predicate: (r, val) => r.invoice.billingType === val },
+          ]}
+          columns={[
+            { accessorKey: "receiptNo", header: "Receipt No", cell: ({ row }) => <span className="font-mono font-bold text-primary">{row.original.receiptNo}</span> },
+            { id: "party", header: "Client & Invoice", cell: ({ row }) => <div><p className="font-bold">{row.original.client.companyName}</p><p className="text-[11px] font-mono text-muted-foreground">{row.original.invoice.invoiceNo} ({row.original.invoice.billingType})</p></div> },
+            { accessorKey: "paymentMode", header: "Mode & Ref", cell: ({ row }) => <span><Badge tone="blue">{row.original.paymentMode}</Badge> {row.original.transactionId ? <span className="font-mono text-[11px] ml-1">{row.original.transactionId}</span> : ""}</span> },
+            { accessorKey: "amount", header: "Amount", cell: ({ row }) => <span className="font-mono font-extrabold text-emerald-600">₹{Number(row.original.amount).toLocaleString("en-IN")}</span> },
+            { accessorKey: "paidAt", header: "Paid Date", cell: ({ row }) => <span className="font-mono text-muted-foreground">{new Date(row.original.paidAt).toLocaleDateString()}</span> },
+          ]}
+        />
+      )}
+
+      {false && (
         <div className="surface-card overflow-x-auto">
           <table className="w-full text-xs">
             <thead className="bg-muted border-b border-border">
@@ -299,6 +390,17 @@ export function AccountsIndex() {
             <div><Label>GST Input (₹)</Label><Input type="number" step="0.01" {...expForm.register("gstInputAmount", { valueAsNumber: true })} /></div>
             <div><Label required>Expense Date</Label><Input type="date" {...expForm.register("expenseDate")} /></div>
             <div><Label required>Payment Mode</Label><Input {...expForm.register("paymentMode")} placeholder="UPI / NEFT / CASH" /></div>
+            <div className="sm:col-span-2">
+              <Label>Debit From Bank / Cash Account (Optional)</Label>
+              <FormSearchableSelect name="financialAccountId" control={expForm.control} options={accounts.map((a) => ({ value: a.id, label: a.accountName, badge: a.accountType, subtitle: `Bal: ₹${Number(a.currentBalance).toLocaleString("en-IN")}` }))} placeholder="Select account to auto-debit..." />
+            </div>
+            <div className="sm:col-span-2">
+              <Label>Upload Vendor Bill / Receipt (PDF / Image)</Label>
+              <label className="flex items-center justify-center gap-2 h-9 border border-dashed border-border rounded-sm bg-muted/30 cursor-pointer text-xs font-semibold">
+                <Upload size={13} /> {expBillFile ? expBillFile.name : "Choose bill image or PDF"}
+                <input type="file" accept=".pdf,image/*" className="hidden" onChange={(e) => setExpBillFile(e.target.files?.[0] || null)} />
+              </label>
+            </div>
           </div>
         </form>
       </AppPopup>

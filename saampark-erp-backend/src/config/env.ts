@@ -15,9 +15,13 @@ const envSchema = z.object({
   DEFAULT_TENANT_DOMAIN: z.string().default("localhost:3001"),
   CORS_ORIGINS: z.string().default("http://localhost:3000,http://localhost:3001"),
   PUBLIC_VERIFY_BASE_URL: z.string().default("http://localhost:3001/public/verify"),
+  ERP_FRONTEND_URL: z.string().default("http://localhost:3001"),
   MAX_TENANT_POOLS: z.coerce.number().int().positive().default(25),
   TENANT_POOL_IDLE_TTL_MS: z.coerce.number().int().positive().default(1800000),
   ENABLE_CRON_JOBS: z.string().default("true"),
+  GSTIN_API_KEY: z.string().optional().default(""),
+  GSTIN_CHECK_API_KEY: z.string().optional().default(""),
+  APPYFLOW_GST_KEY: z.string().optional().default(""),
   UPLOAD_ROOT: z.string().default("./uploads"),
   MAX_UPLOAD_SIZE_MB: z.coerce.number().int().positive().default(15),
 });

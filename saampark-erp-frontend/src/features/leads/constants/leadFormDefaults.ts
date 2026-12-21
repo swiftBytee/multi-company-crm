@@ -2,11 +2,13 @@ import type { LeadFormValues } from "../schemas/lead.schema";
 
 export const leadFormDefaults: LeadFormValues = {
   branchId: "",
+  subBranchId: "",
   entityType: "ORGANIZATION",
   businessName: "",
   businessVertical: "",
   primaryContact: "",
   phone: "",
+  secondaryPhone: "",
   whatsappPhone: "",
   email: "",
   gstin: "",
@@ -50,6 +52,7 @@ export const LEAD_STAGE_OPTIONS = LEAD_STAGES.map((s) => ({
 }));
 
 export const LEAD_SOURCE_OPTIONS = [
+  "Social Media",
   "Meta Ads",
   "Google Ads",
   "Website Enquiry",

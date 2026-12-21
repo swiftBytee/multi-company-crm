@@ -1,24 +1,31 @@
 import { Router } from "express";
 import { z } from "zod";
 import {
-  BillingCycleUnit, BillingTaxType, CommissionBasis, DiscountType, EarningSourceType,
+  BillingCycleUnit, BillingTaxType, CommissionBasis, DiscountType, EarningSourceType, EmailPurpose, EngagementStatus,
   EarningStatus, ExpenseApprovalStatus, FinancialAccountType, InstallmentScheduleMode,
   InstallmentStatus, InvoiceSourceType, InvoiceStatus, LedgerEntryType, PayoutType,
-  Prisma, ReferralCommissionStatus, ReferralScope, RenewalFrequency, ServiceType,
+  Prisma, QuotationStatus, ReferralCommissionStatus, ReferralScope, RenewalFrequency, ServiceType,
   VerifiableDocType,
 } from "@prisma/client";
 import { asyncHandler } from "../../shared/asyncHandler";
 import { sendSuccess } from "../../shared/response";
 import { AppError } from "../../shared/errors";
 import { applyHeaderDiscount, computeLineTax, nextDocumentNumber, round2 } from "../../shared/finance";
-import { addCycles, getFinancialYear } from "../../shared/date";
+import { addCycles, getFinancialYear, parseFinancialYearRange } from "../../shared/date";
+import { dispatchMultiChannelMessage } from "../../shared/comms";
 import { buildVerifyUrl, generateQrDataUrl, registerPublicQrDocument } from "../../shared/qr";
-import { requireAuth, requireAdminOrSuperAdmin } from "../../shared/middleware/auth";
+import { requireAuth, requireAdminOrSuperAdmin, requireSuperAdmin } from "../../shared/middleware/auth";
+import { dispatchTenantEmail } from "../../shared/mailer";
+import { createUploader, toPublicUploadUrl } from "../../shared/middleware/upload";
+import { softDeleteEntity } from "../../core/audit-files/recycleBin.service";
+import { syncEngagementReminders, syncInvoiceReminders } from "../../core/reminders/reminder.service";
 import { requirePermission } from "../../shared/middleware/rbac";
+import { assertBranchAccess, buildBranchOnlyWhere, buildBranchScopeWhere } from "../../shared/middleware/branchScope";
 import { validateBody } from "../../shared/middleware/validate";
 import { syncProjectCommissionEligibility } from "../projects/project.routes";
 
 const router = Router();
+const expenseBillUploader = createUploader("expenses");
 router.use(requireAuth);
 
 interface InvoicePaymentSplit {
@@ -121,7 +128,7 @@ router.get("/billable-sources/:clientId", asyncHandler(async (req, res) => {
     }),
     req.tenantDb.serviceMaster.findMany({
       where: { isActive: true },
-      include: { category: { select: { name: true } }, plans: true },
+      include: { category: { select: { id: true, name: true, slug: true } }, plans: true },
       orderBy: { name: "asc" },
     }),
     req.tenantDb.deliverableTaskMaster.findMany({
@@ -142,25 +149,44 @@ router.get("/billable-sources/:clientId", asyncHandler(async (req, res) => {
 
 // --- Invoices (GST vs Non-GST + Multi-Source + Billing-Side Referral Controls) ---
 router.get("/invoices", requirePermission("INVOICES", "canView", { allowClientPortal: true }), asyncHandler(async (req, res) => {
+  const branchWhere = req.user!.linkedClientId ? {} : await buildBranchScopeWhere(req);
   const where = {
     deletedAt: null,
     ...(req.user!.linkedClientId ? { clientId: req.user!.linkedClientId } : {}),
+    ...branchWhere,
     ...(req.query.billingType ? { billingType: String(req.query.billingType) as BillingTaxType } : {}),
     ...(req.query.clientId ? { clientId: String(req.query.clientId) } : {}),
     ...(req.query.isReferred === "true" ? { isReferred: true } : {}),
+    ...(req.query.status ? { status: String(req.query.status) as InvoiceStatus } : {}),
+    ...(req.query.primaryCategoryId ? { primaryCategoryId: String(req.query.primaryCategoryId) } : {}),
+    ...(parseFinancialYearRange(req.query.financialYear ? String(req.query.financialYear) : null) ? { invoiceDate: parseFinancialYearRange(String(req.query.financialYear))! } : {}),
   };
   return sendSuccess(res, await req.tenantDb.invoice.findMany({
     where,
     include: {
-      client: { select: { id: true, companyName: true, gstin: true } },
+      branch: { select: { id: true, branchCode: true, name: true } },
+      subBranch: { select: { id: true, subBranchCode: true, name: true } },
+      client: { select: { id: true, clientCode: true, companyName: true, primaryContact: true, designation: true, proprietorName: true, dateOfBirth: true, phone: true, email: true, gstin: true } },
+      primaryCategory: { select: { id: true, name: true, slug: true } },
       billingProfile: { select: { id: true, profileName: true, gstLayoutStyle: true, nonGstLayoutStyle: true } },
       referredByUser: { select: { id: true, fullName: true, email: true } },
       project: { select: { id: true, projectCode: true, title: true } },
-      engagement: { select: { id: true, engagementCode: true, service: { select: { name: true } } } },
+      engagement: {
+        select: {
+          id: true,
+          engagementCode: true,
+          scheduleMode: true,
+          totalServiceCycles: true,
+          advanceCyclesPaid: true,
+          service: { select: { name: true } },
+          plan: { select: { name: true } },
+        },
+      },
       quotation: { select: { id: true, quotationNo: true } },
       legalRecord: { select: { id: true, recordCode: true, title: true } },
+      installments: { orderBy: { installmentNo: "asc" } },
       items: true,
-      receipts: true,
+      receipts: { orderBy: { paidAt: "desc" } },
     },
     orderBy: { createdAt: "desc" },
   }));
@@ -175,21 +201,62 @@ router.get("/invoices/:id", asyncHandler(async (req, res) => {
       subBranch: true,
       billingProfile: true,
       referredByUser: { select: { id: true, fullName: true, email: true } },
-      project: { select: { id: true, projectCode: true, title: true } },
-      engagement: { select: { id: true, engagementCode: true, service: { select: { name: true } } } },
+      project: { select: { id: true, projectCode: true, title: true, engagement: { select: { service: { select: { name: true, category: { select: { name: true } } } } } } } },
+      engagement: {
+        select: {
+          id: true,
+          engagementCode: true,
+          scheduleMode: true,
+          totalServiceCycles: true,
+          advanceCyclesPaid: true,
+          unitCyclePrice: true,
+          totalContractValue: true,
+          service: { select: { name: true, category: { select: { name: true } } } },
+          plan: { select: { name: true } },
+          installments: { orderBy: { installmentNo: "asc" } },
+        },
+      },
       quotation: { select: { id: true, quotationNo: true } },
-      legalRecord: { select: { id: true, recordCode: true, title: true } },
+      legalRecord: { select: { id: true, recordCode: true, title: true, category: { select: { name: true } } } },
+      primaryCategory: { select: { id: true, name: true, slug: true } },
       installments: { orderBy: { installmentNo: "asc" } },
-      items: { include: { service: { select: { id: true, name: true } }, deliverableTask: { select: { id: true, code: true, name: true } } } },
-      receipts: { orderBy: { paidAt: "desc" } },
+      items: {
+        include: {
+          service: { select: { id: true, name: true, category: { select: { name: true } } } },
+          deliverableTask: { select: { id: true, code: true, name: true, defaultUnitLabel: true } },
+        },
+      },
+      receipts: {
+        include: {
+          collectedBy: { select: { id: true, fullName: true, email: true } },
+        },
+        orderBy: { paidAt: "desc" },
+      },
+      referralEarnings: {
+        include: {
+          user: { select: { id: true, fullName: true, email: true } },
+        },
+        orderBy: { createdAt: "desc" },
+      },
     },
   });
   if (!inv || inv.deletedAt) throw new AppError(404, "Invoice not found");
   if (req.user!.linkedClientId && inv.clientId !== req.user!.linkedClientId) throw new AppError(403, "Access denied");
+  if (!req.user!.linkedClientId) await assertBranchAccess(req, inv.branchId, inv.subBranchId);
+
+  const receiptIds = inv.receipts.map((r) => r.id);
+  const accountTransactions = receiptIds.length
+    ? await req.tenantDb.accountTransaction.findMany({
+        where: { referenceType: "PaymentReceipt", referenceId: { in: receiptIds } },
+        include: { account: { select: { id: true, accountName: true, accountType: true } } },
+        orderBy: { transactionDate: "desc" },
+      })
+    : [];
+
   const docTypeKey = inv.billingType === BillingTaxType.GST ? "GST_INVOICE" : "NON_GST_INVOICE";
   const verifyUrl = await buildVerifyUrl(req.tenantDb, docTypeKey, inv.invoiceNo, inv.publicVerifyToken);
   const qrDataUrl = await generateQrDataUrl(verifyUrl);
-  return sendSuccess(res, { ...inv, verifyUrl, qrDataUrl });
+  return sendSuccess(res, { ...inv, accountTransactions, verifyUrl, qrDataUrl });
 }));
 
 router.post("/invoices/:id/cancel", requireAdminOrSuperAdmin, validateBody(z.object({ reason: z.string().min(3) })), asyncHandler(async (req, res) => {
@@ -217,16 +284,477 @@ router.post("/invoices/:id/cancel", requireAdminOrSuperAdmin, validateBody(z.obj
     });
     await tx.userEarningLedger.updateMany({ where: { invoiceId: inv.id }, data: { status: EarningStatus.CANCELLED } });
     await tx.publicQrDocument.updateMany({ where: { verifyToken: inv.publicVerifyToken }, data: { isValid: false, statusLabel: "CANCELLED" } });
+    // Release unpaid subscription installments so they can be re-billed cleanly
+    await tx.paymentInstallment.updateMany({
+      where: { invoiceId: inv.id, status: { not: InstallmentStatus.PAID } },
+      data: { invoiceId: null },
+    });
     return u;
   });
+  await syncInvoiceReminders(req.tenantDb, updated.id);
   return sendSuccess(res, updated, "Invoice cancelled");
 }));
 
+router.patch("/invoices/:id", requireAdminOrSuperAdmin, validateBody(z.object({
+  sourceType: z.nativeEnum(InvoiceSourceType).optional(),
+  billingType: z.nativeEnum(BillingTaxType).optional(),
+  branchId: z.string().uuid().optional(),
+  subBranchId: z.string().uuid().optional().nullable(),
+  billingProfileId: z.string().uuid().optional(),
+  clientId: z.string().uuid().optional(),
+  primaryCategoryId: z.string().uuid().optional().nullable(),
+  projectId: z.string().uuid().optional().nullable(),
+  engagementId: z.string().uuid().optional().nullable(),
+  quotationId: z.string().uuid().optional().nullable(),
+  legalRecordId: z.string().uuid().optional().nullable(),
+  dueDate: z.string().optional(),
+  discountType: z.nativeEnum(DiscountType).optional(),
+  discountValue: z.coerce.number().min(0).optional(),
+  notes: z.string().optional().nullable(),
+  isReferred: z.boolean().optional(),
+  referredByUserId: z.string().uuid().optional().nullable(),
+  externalReferrerName: z.string().optional().nullable(),
+  externalReferrerPhone: z.string().optional().nullable(),
+  referralScope: z.nativeEnum(ReferralScope).optional(),
+  referralBasis: z.nativeEnum(CommissionBasis).optional(),
+  referralCommissionType: z.nativeEnum(PayoutType).optional().nullable(),
+  referralCommissionRate: z.coerce.number().min(0).optional().nullable(),
+  referralNotes: z.string().optional().nullable(),
+  paymentSplits: z.array(z.object({
+    label: z.string().min(1),
+    dueDate: z.string().min(8),
+    amount: z.coerce.number().positive(),
+    notes: z.string().optional().nullable(),
+  })).optional(),
+  items: z.array(z.object({
+    itemType: z.enum(["SERVICE", "PROJECT", "DIGITAL_MARKETING", "LEGAL", "CUSTOM"]).default("CUSTOM"),
+    serviceId: z.string().uuid().optional().nullable(),
+    deliverableTaskId: z.string().uuid().optional().nullable(),
+    description: z.string().min(1),
+    hsnSacCode: z.string().optional().nullable(),
+    unitLabel: z.string().default("Nos"),
+    quantity: z.coerce.number().int().positive().default(1),
+    unitRate: z.coerce.number().min(0),
+    discountAmount: z.coerce.number().min(0).default(0),
+    gstRate: z.coerce.number().min(0).max(28).default(18),
+  })).min(1).optional(),
+})), asyncHandler(async (req, res) => {
+  const existing = await req.tenantDb.invoice.findUnique({
+    where: { id: req.params.id },
+    include: { client: true, billingProfile: true, items: true },
+  });
+  if (!existing || existing.deletedAt) throw new AppError(404, "Invoice not found");
+  await assertBranchAccess(req, existing.branchId, existing.subBranchId);
+  if (existing.status === InvoiceStatus.CANCELLED) throw new AppError(400, "Cannot edit a cancelled invoice");
+  if (Number(existing.amountPaid) > 0) {
+    throw new AppError(400, "Invoice is locked for editing once any payment has been recorded", "INVOICE_EDIT_LOCKED");
+  }
+
+  const b = req.body;
+  const effBranchId = b.branchId ?? existing.branchId;
+  const effSubBranchId = b.subBranchId !== undefined ? b.subBranchId : existing.subBranchId;
+  await assertBranchAccess(req, effBranchId, effSubBranchId);
+
+  const effBillingType: BillingTaxType = b.billingType ?? existing.billingType;
+  const effProfileId = b.billingProfileId ?? existing.billingProfileId;
+  const effClientId = b.clientId ?? existing.clientId;
+  const [effProfile, effClient] = await Promise.all([
+    effProfileId === existing.billingProfileId
+      ? Promise.resolve(existing.billingProfile)
+      : req.tenantDb.billingDesignProfile.findUnique({ where: { id: effProfileId } }),
+    effClientId === existing.clientId
+      ? Promise.resolve(existing.client)
+      : req.tenantDb.client.findUnique({ where: { id: effClientId } }),
+  ]);
+  if (!effProfile) throw new AppError(404, "Billing design profile not found");
+  if (!effClient) throw new AppError(404, "Client not found");
+
+  const effDiscType: DiscountType = b.discountType ?? existing.discountType;
+  const effDiscVal = b.discountValue !== undefined ? Number(b.discountValue) : Number(existing.discountValue);
+
+  const sourceItems = Array.isArray(b.items)
+    ? b.items
+    : existing.items.map((it) => ({
+        itemType: it.itemType,
+        serviceId: it.serviceId,
+        deliverableTaskId: it.deliverableTaskId,
+        description: it.description,
+        hsnSacCode: it.hsnSacCode,
+        unitLabel: it.unitLabel || "Nos",
+        quantity: it.quantity,
+        unitRate: Number(it.unitRate),
+        discountAmount: Number(it.discountAmount),
+        gstRate: Number(it.gstRate),
+      }));
+
+  let subtotal = 0, cgstAmount = 0, sgstAmount = 0, igstAmount = 0;
+  const computedItems = sourceItems.map((it: {
+    itemType?: string; serviceId?: string | null; deliverableTaskId?: string | null;
+    description: string; hsnSacCode?: string | null; unitLabel?: string;
+    quantity: number; unitRate: number; discountAmount: number; gstRate: number;
+  }) => {
+    const tax = computeLineTax({
+      billingType: effBillingType,
+      quantity: it.quantity,
+      unitRate: it.unitRate,
+      discountAmount: it.discountAmount || 0,
+      gstRate: it.gstRate,
+      issuerStateCode: effProfile.stateCode,
+      placeOfSupplyStateCode: effClient.stateCode ?? effProfile.stateCode,
+    });
+    subtotal = round2(subtotal + tax.taxableAmount);
+    cgstAmount = round2(cgstAmount + tax.cgstAmount);
+    sgstAmount = round2(sgstAmount + tax.sgstAmount);
+    igstAmount = round2(igstAmount + tax.igstAmount);
+    return {
+      itemType: it.itemType || "CUSTOM",
+      serviceId: it.serviceId ?? null,
+      deliverableTaskId: it.deliverableTaskId ?? null,
+      description: it.description,
+      hsnSacCode: effBillingType === BillingTaxType.NON_GST ? null : (it.hsnSacCode ?? null),
+      unitLabel: it.unitLabel || "Nos",
+      quantity: it.quantity,
+      unitRate: it.unitRate,
+      discountAmount: it.discountAmount || 0,
+      taxableAmount: tax.taxableAmount,
+      gstRate: tax.gstRate,
+      cgstAmount: tax.cgstAmount,
+      sgstAmount: tax.sgstAmount,
+      igstAmount: tax.igstAmount,
+      totalAmount: tax.totalAmount,
+    };
+  });
+
+  const discountAmount = applyHeaderDiscount(subtotal, effDiscType, effDiscVal);
+  const rawTotal = Math.max(0, subtotal - discountAmount + cgstAmount + sgstAmount + igstAmount);
+  const grandTotal = Math.round(rawTotal);
+  if (grandTotal <= 0) {
+    throw new AppError(400, "Invoice Grand Total must be greater than ₹0", "ZERO_TOTAL_INVOICE");
+  }
+  const roundOffAmount = round2(grandTotal - rawTotal);
+  const balanceDue = grandTotal;
+
+  // Validate & rebuild paymentScheduleJson if paymentSplits provided
+  let nextScheduleJson: Prisma.InputJsonValue | typeof Prisma.JsonNull | undefined = undefined;
+  if (Array.isArray(b.paymentSplits)) {
+    if (b.paymentSplits.length === 0) {
+      nextScheduleJson = Prisma.JsonNull;
+    } else {
+      const splitSum = round2(b.paymentSplits.reduce((s: number, sp: { amount: number }) => s + Number(sp.amount || 0), 0));
+      if (Math.abs(splitSum - grandTotal) > 1) {
+        throw new AppError(
+          400,
+          `Split billing total (₹${splitSum.toFixed(2)}) must match invoice Grand Total (₹${grandTotal.toFixed(2)})`,
+          "SPLIT_TOTAL_MISMATCH"
+        );
+      }
+      const rebuilt = b.paymentSplits.map((sp: { label: string; dueDate: string; amount: number; notes?: string | null }, idx: number) => ({
+        installmentNo: idx + 1,
+        label: sp.label,
+        dueDate: sp.dueDate,
+        amount: round2(Number(sp.amount)),
+        paidAmount: 0,
+        status: "UNPAID" as const,
+        notes: sp.notes ?? null,
+      }));
+      nextScheduleJson = rebuilt as unknown as Prisma.InputJsonValue;
+    }
+  }
+
+  // Recompute referral attribution
+  const effIsReferred = b.isReferred !== undefined ? Boolean(b.isReferred) : existing.isReferred;
+  const effRefUserId = effIsReferred ? (b.referredByUserId !== undefined ? b.referredByUserId : existing.referredByUserId) : null;
+  const effExtRefName = effIsReferred && !effRefUserId ? (b.externalReferrerName !== undefined ? b.externalReferrerName : existing.externalReferrerName) : null;
+  const effExtRefPhone = effIsReferred && !effRefUserId ? (b.externalReferrerPhone !== undefined ? b.externalReferrerPhone : existing.externalReferrerPhone) : null;
+  const effRefScope: ReferralScope = b.referralScope ?? existing.referralScope;
+  const effRefBasis: CommissionBasis = b.referralBasis ?? existing.referralBasis;
+  const effRefType: PayoutType | null = effIsReferred ? (b.referralCommissionType !== undefined ? b.referralCommissionType : existing.referralCommissionType) : null;
+  const effRefRate: number | null = effIsReferred ? (b.referralCommissionRate !== undefined ? (b.referralCommissionRate ?? null) : (existing.referralCommissionRate !== null ? Number(existing.referralCommissionRate) : null)) : null;
+
+  let refAmount: number | null = null;
+  let refStatus: ReferralCommissionStatus = ReferralCommissionStatus.NOT_APPLICABLE;
+  if (effIsReferred && effRefType && effRefRate && effRefRate > 0) {
+    const basisAmt = effRefBasis === CommissionBasis.PRE_GST_BASE ? Math.max(0, subtotal - discountAmount) : grandTotal;
+    refAmount = effRefType === PayoutType.PERCENTAGE ? round2((basisAmt * effRefRate) / 100) : round2(effRefRate);
+    refStatus = ReferralCommissionStatus.PENDING_PAYMENT;
+  }
+
+  const nextDueDate = b.dueDate ? new Date(b.dueDate) : existing.dueDate;
+  const nextStatus = nextDueDate.getTime() < Date.now() - 86400000 ? InvoiceStatus.OVERDUE : InvoiceStatus.UNPAID;
+
+  const updated = await req.tenantDb.$transaction(async (tx) => {
+    await tx.invoiceItem.deleteMany({ where: { invoiceId: existing.id } });
+    const u = await tx.invoice.update({
+      where: { id: existing.id },
+      data: {
+        sourceType: b.sourceType ?? existing.sourceType,
+        billingType: effBillingType,
+        branchId: effBranchId,
+        subBranchId: effSubBranchId ?? null,
+        billingProfileId: effProfileId,
+        clientId: effClientId,
+        primaryCategoryId: b.primaryCategoryId !== undefined ? b.primaryCategoryId : existing.primaryCategoryId,
+        projectId: b.projectId !== undefined ? b.projectId : existing.projectId,
+        engagementId: b.engagementId !== undefined ? b.engagementId : existing.engagementId,
+        quotationId: b.quotationId !== undefined ? b.quotationId : existing.quotationId,
+        legalRecordId: b.legalRecordId !== undefined ? b.legalRecordId : existing.legalRecordId,
+        dueDate: nextDueDate,
+        placeOfSupplyStateCode: effClient.stateCode ?? effProfile.stateCode,
+        discountType: effDiscType,
+        discountValue: effDiscVal,
+        discountAmount,
+        subtotal,
+        cgstAmount,
+        sgstAmount,
+        igstAmount,
+        roundOffAmount,
+        grandTotal,
+        balanceDue,
+        status: nextStatus,
+        isReferred: effIsReferred,
+        referredByUserId: effRefUserId,
+        externalReferrerName: effExtRefName,
+        externalReferrerPhone: effExtRefPhone,
+        referralScope: effRefScope,
+        referralBasis: effRefBasis,
+        referralCommissionType: effRefType,
+        referralCommissionRate: effRefRate,
+        referralCommissionAmount: refAmount,
+        referralCommissionStatus: refStatus,
+        referralNotes: b.referralNotes !== undefined ? b.referralNotes : existing.referralNotes,
+        ...(nextScheduleJson !== undefined ? { paymentScheduleJson: nextScheduleJson } : {}),
+        ...(b.notes !== undefined ? { notes: b.notes } : {}),
+        items: { create: computedItems as never },
+      },
+      include: { items: true },
+    });
+
+    // Keep unpaid referral earning ledger row in sync
+    await tx.userEarningLedger.deleteMany({
+      where: { invoiceId: existing.id, sourceType: EarningSourceType.REFERRAL, status: EarningStatus.AWAITING_CLIENT_PAYMENT },
+    });
+    if (effIsReferred && effRefUserId && refAmount && refAmount > 0) {
+      await tx.userEarningLedger.create({
+        data: {
+          userId: effRefUserId,
+          sourceType: EarningSourceType.REFERRAL,
+          invoiceId: u.id,
+          roleLabel: "Referral / Partner",
+          grandTotalBasisAmount: effRefBasis === CommissionBasis.PRE_GST_BASE ? Math.max(0, subtotal - discountAmount) : grandTotal,
+          rateApplied: effRefRate ?? 0,
+          earnedAmount: refAmount,
+          status: EarningStatus.AWAITING_CLIENT_PAYMENT,
+          remarks: `Invoice ${u.invoiceNo}`,
+        },
+      });
+    }
+
+    await tx.publicQrDocument.updateMany({
+      where: { verifyToken: existing.publicVerifyToken },
+      data: {
+        docType: effBillingType === BillingTaxType.GST ? VerifiableDocType.GST_INVOICE : VerifiableDocType.NON_GST_INVOICE,
+        holderName: effClient.companyName,
+        statusLabel: nextStatus,
+        metaSummaryJson: { billingType: u.billingType, grandTotal: Number(u.grandTotal), balanceDue: Number(u.balanceDue) },
+      },
+    });
+    return u;
+  });
+
+  await syncInvoiceReminders(req.tenantDb, updated.id);
+  return sendSuccess(res, updated, "Invoice fully updated");
+}));
+
+router.post("/invoices/:id/settle", requireAdminOrSuperAdmin, validateBody(z.object({
+  action: z.enum(["SETTLE_DISCOUNT", "EXTEND_DUE_DATE", "SEND_REMINDER"]),
+  settlementDiscountAmount: z.coerce.number().min(0).optional(),
+  newDueDate: z.string().optional(),
+  notes: z.string().optional(),
+})), asyncHandler(async (req, res) => {
+  const inv = await req.tenantDb.invoice.findUnique({ where: { id: req.params.id }, include: { client: true } });
+  if (!inv || inv.deletedAt) throw new AppError(404, "Invoice not found");
+  await assertBranchAccess(req, inv.branchId, inv.subBranchId);
+  if (inv.status === InvoiceStatus.CANCELLED) throw new AppError(400, "Cannot settle a cancelled invoice");
+
+  if (req.body.action === "SEND_REMINDER") {
+    const docTypeKey = inv.billingType === BillingTaxType.GST ? "GST_INVOICE" : "NON_GST_INVOICE";
+    const verifyUrl = await buildVerifyUrl(req.tenantDb, docTypeKey, inv.invoiceNo, inv.publicVerifyToken);
+    const sent = await dispatchMultiChannelMessage(req.tenantDb, {
+      branchId: inv.branchId, subBranchId: inv.subBranchId, purpose: EmailPurpose.BILLING_INVOICE,
+      toEmail: inv.client.email, toPhone: inv.client.whatsappPhone || inv.client.phone,
+      recipientName: inv.client.primaryContact || inv.client.companyName,
+      subject: `Overdue Payment Reminder: ${inv.invoiceNo} (Due: ₹${Number(inv.balanceDue).toLocaleString("en-IN")})`,
+      htmlBody: `<p>Dear ${inv.client.primaryContact || inv.client.companyName},</p><p>Invoice <strong>${inv.invoiceNo}</strong> has an overdue balance of <b style="color:#dc2626;">₹${Number(inv.balanceDue).toLocaleString("en-IN")}</b> (Due Date: ${String(inv.dueDate).slice(0, 10)}).</p>${req.body.notes ? `<p>Note: ${req.body.notes}</p>` : ""}<p><a href="${verifyUrl}">Verify Invoice Online</a></p>`,
+      textBody: `Overdue Reminder: Invoice ${inv.invoiceNo} has a pending balance of Rs.${Number(inv.balanceDue).toLocaleString("en-IN")} (Due ${String(inv.dueDate).slice(0, 10)}). Please arrange settlement.`,
+      templateCode: "INVOICE_OVERDUE_REMINDER", entityType: "Invoice", entityId: inv.id, sentByUserId: req.user!.sub,
+    });
+    return sendSuccess(res, sent, "Overdue reminder dispatched to client");
+  }
+
+  if (req.body.action === "EXTEND_DUE_DATE") {
+    if (!req.body.newDueDate) throw new AppError(400, "newDueDate is required");
+    const nextDueDate = new Date(req.body.newDueDate);
+    const nextStatus = Number(inv.amountPaid) > 0 ? InvoiceStatus.PARTIALLY_PAID : InvoiceStatus.UNPAID;
+    const updated = await req.tenantDb.invoice.update({
+      where: { id: inv.id },
+      data: { dueDate: nextDueDate, status: nextStatus, settlementNotes: req.body.notes || `Due date extended to ${req.body.newDueDate}` },
+    });
+    await syncInvoiceReminders(req.tenantDb, inv.id);
+    return sendSuccess(res, updated, `Due date extended to ${req.body.newDueDate}`);
+  }
+
+  const waiveAmt = req.body.settlementDiscountAmount !== undefined ? round2(req.body.settlementDiscountAmount) : round2(Number(inv.balanceDue));
+  if (waiveAmt <= 0 || waiveAmt > Number(inv.balanceDue) + 0.01) {
+    throw new AppError(400, `Settlement waiver must be between ₹1 and balance due ₹${Number(inv.balanceDue).toFixed(2)}`);
+  }
+  const nextDue = round2(Math.max(0, Number(inv.balanceDue) - waiveAmt));
+  const nextStatus = nextDue <= 0.01 ? InvoiceStatus.PAID : inv.status;
+  const updated = await req.tenantDb.$transaction(async (tx) => {
+    const u = await tx.invoice.update({
+      where: { id: inv.id },
+      data: {
+        settlementDiscountAmount: round2(Number(inv.settlementDiscountAmount || 0) + waiveAmt),
+        settlementNotes: req.body.notes || `Settled with ₹${waiveAmt} waiver by ${req.user!.fullName}`,
+        balanceDue: nextDue,
+        status: nextStatus,
+      },
+    });
+    await tx.publicQrDocument.updateMany({
+      where: { verifyToken: inv.publicVerifyToken },
+      data: { statusLabel: nextStatus, metaSummaryJson: { billingType: inv.billingType, grandTotal: Number(inv.grandTotal), balanceDue: nextDue } },
+    });
+    return u;
+  });
+  await syncInvoiceReminders(req.tenantDb, inv.id);
+  return sendSuccess(res, updated, nextDue <= 0.01 ? "Invoice settled & marked PAID" : `Waived ₹${waiveAmt} (Remaining due: ₹${nextDue})`);
+}));
+
+router.post("/invoices/:id/send", requireAdminOrSuperAdmin, validateBody(z.object({
+  toEmail: z.string().email().optional(),
+  customMessage: z.string().optional(),
+})), asyncHandler(async (req, res) => {
+  const inv = await req.tenantDb.invoice.findUnique({ where: { id: req.params.id }, include: { client: true } });
+  if (!inv || inv.deletedAt) throw new AppError(404, "Invoice not found");
+  await assertBranchAccess(req, inv.branchId, inv.subBranchId);
+
+  const toEmail = req.body.toEmail || inv.client.email;
+  if (!toEmail) throw new AppError(400, "No email address on client — enter a recipient email");
+
+  const docTypeKey = inv.billingType === BillingTaxType.GST ? "GST_INVOICE" : "NON_GST_INVOICE";
+  const verifyUrl = await buildVerifyUrl(req.tenantDb, docTypeKey, inv.invoiceNo, inv.publicVerifyToken);
+
+  const splits = Array.isArray(inv.paymentScheduleJson)
+    ? (inv.paymentScheduleJson as Array<{ installmentNo: number; label: string; dueDate: string; amount: number; status: string }>)
+    : [];
+  const splitHtml = splits.length > 1
+    ? `<p><b>Payment Schedule (${splits.length} Milestones):</b></p><ul>${splits.map((s) => `<li>${s.label}: ₹${Number(s.amount).toLocaleString("en-IN")} (Due ${s.dueDate}) — ${s.status}</li>`).join("")}</ul>`
+    : "";
+
+  const mail = await dispatchTenantEmail(req.tenantDb, {
+    branchId: inv.branchId,
+    subBranchId: inv.subBranchId,
+    purpose: EmailPurpose.BILLING_INVOICE,
+    to: toEmail,
+    recipientName: inv.client.primaryContact || inv.client.companyName,
+    subject: `${inv.billingType === "GST" ? "Tax Invoice" : "Invoice"} ${inv.invoiceNo} — ₹${Number(inv.grandTotal).toLocaleString("en-IN")} (${inv.status})`,
+    html: `<p>Dear ${inv.client.primaryContact || inv.client.companyName},</p>${req.body.customMessage ? `<p>${req.body.customMessage}</p>` : ""}<p>Please find your invoice summary for <strong>${inv.invoiceNo}</strong>:</p><ul><li><b>Grand Total:</b> ₹${Number(inv.grandTotal).toLocaleString("en-IN")}</li><li><b>Amount Paid:</b> ₹${Number(inv.amountPaid).toLocaleString("en-IN")}</li><li><b>Balance Due:</b> ₹${Number(inv.balanceDue).toLocaleString("en-IN")}</li><li><b>Due Date:</b> ${String(inv.dueDate).slice(0, 10)}</li></ul>${splitHtml}<p><a href="${verifyUrl}">Verify Invoice Authenticity Online</a></p>`,
+    templateCode: "INVOICE_SENT",
+    entityType: "Invoice",
+    entityId: inv.id,
+    sentByUserId: req.user!.sub,
+  });
+
+  return sendSuccess(res, { mail, sentTo: toEmail, verifyUrl }, `Invoice emailed to ${toEmail}`);
+}));
+
+router.post("/receipts/:id/reverse", requireSuperAdmin, validateBody(z.object({
+  reason: z.string().min(3),
+})), asyncHandler(async (req, res) => {
+  const receipt = await req.tenantDb.paymentReceipt.findUnique({
+    where: { id: req.params.id },
+    include: { invoice: { include: { installments: { orderBy: { installmentNo: "asc" } } } } },
+  });
+  if (!receipt) throw new AppError(404, "Payment receipt not found");
+
+  const inv = receipt.invoice;
+  const revAmt = round2(Number(receipt.amount));
+  const nextPaid = round2(Math.max(0, Number(inv.amountPaid) - revAmt));
+  const nextDue = round2(Math.max(0, Number(inv.grandTotal) - nextPaid));
+  const nextStatus =
+    nextPaid <= 0.01 ? InvoiceStatus.UNPAID : nextDue <= 0.01 ? InvoiceStatus.PAID : InvoiceStatus.PARTIALLY_PAID;
+
+  await req.tenantDb.$transaction(async (tx) => {
+    const txns = await tx.accountTransaction.findMany({ where: { referenceType: "PaymentReceipt", referenceId: receipt.id } });
+    for (const at of txns) {
+      const acc = await tx.financialAccount.findUnique({ where: { id: at.accountId } });
+      if (acc) {
+        const nextBal = round2(Number(acc.currentBalance) - Number(at.amount));
+        await tx.financialAccount.update({ where: { id: acc.id }, data: { currentBalance: nextBal } });
+        await tx.accountTransaction.create({
+          data: { accountId: acc.id, entryType: LedgerEntryType.DEBIT, amount: Number(at.amount), balanceAfter: nextBal, referenceType: "PaymentReceiptReversal", referenceId: receipt.id, paymentMode: receipt.paymentMode, remarks: `Reversed ${receipt.receiptNo}: ${req.body.reason}` },
+        });
+      }
+    }
+
+    let nextScheduleJson: Prisma.InputJsonValue | typeof Prisma.JsonNull | undefined = undefined;
+    if (Array.isArray(inv.paymentScheduleJson) && inv.paymentScheduleJson.length > 0) {
+      let pool = nextPaid;
+      const rebuilt = (inv.paymentScheduleJson as Array<{ installmentNo: number; label: string; dueDate: string; amount: number; notes?: string }>).map((row) => {
+        const amt = round2(Number(row.amount || 0));
+        const paid = round2(Math.min(amt, pool));
+        pool = round2(Math.max(0, pool - paid));
+        return { ...row, paidAmount: paid, status: paid >= amt - 0.01 ? "PAID" : paid > 0 ? "PARTIAL" : "UNPAID" };
+      });
+      nextScheduleJson = rebuilt as unknown as Prisma.InputJsonValue;
+    }
+
+    if (inv.installments.length > 0) {
+      let pool = nextPaid;
+      for (const inst of inv.installments) {
+        const tot = round2(Number(inst.totalAmount));
+        const paid = round2(Math.min(tot, pool));
+        pool = round2(Math.max(0, pool - paid));
+        await tx.paymentInstallment.update({
+          where: { id: inst.id },
+          data: { paidAmount: paid, status: paid >= tot - 0.01 ? InstallmentStatus.PAID : paid > 0 ? InstallmentStatus.PARTIAL : InstallmentStatus.DUE, paidAt: paid >= tot - 0.01 ? inst.paidAt : null },
+        });
+      }
+    }
+
+    await tx.paymentReceipt.delete({ where: { id: receipt.id } });
+    await tx.publicQrDocument.updateMany({ where: { verifyToken: receipt.publicVerifyToken }, data: { isValid: false, statusLabel: `REVERSED: ${req.body.reason}` } });
+    await tx.invoice.update({
+      where: { id: inv.id },
+      data: {
+        amountPaid: nextPaid,
+        balanceDue: nextDue,
+        status: nextStatus,
+        ...(nextScheduleJson !== undefined ? { paymentScheduleJson: nextScheduleJson } : {}),
+        notes: `${inv.notes ? inv.notes + " | " : ""}Reversed ${receipt.receiptNo} (₹${revAmt}): ${req.body.reason}`,
+      },
+    });
+    await tx.publicQrDocument.updateMany({
+      where: { verifyToken: inv.publicVerifyToken },
+      data: { statusLabel: nextStatus, metaSummaryJson: { billingType: inv.billingType, grandTotal: Number(inv.grandTotal), balanceDue: nextDue } },
+    });
+  });
+
+  await syncInvoiceReminders(req.tenantDb, inv.id);
+  if (inv.engagementId) await syncEngagementReminders(req.tenantDb, inv.engagementId);
+
+  return sendSuccess(res, { reversed: true, nextPaid, nextDue, nextStatus }, `Receipt ${receipt.receiptNo} reversed cleanly`);
+}));
+
 router.get("/receipts", asyncHandler(async (req, res) => {
+  const branchOnlyWhere = req.user!.linkedClientId ? {} : await buildBranchOnlyWhere(req);
+  const fyRange = parseFinancialYearRange(req.query.financialYear ? String(req.query.financialYear) : null);
   return sendSuccess(res, await req.tenantDb.paymentReceipt.findMany({
     where: {
       ...(req.user!.linkedClientId ? { clientId: req.user!.linkedClientId } : {}),
+      ...branchOnlyWhere,
       ...(req.query.invoiceId ? { invoiceId: String(req.query.invoiceId) } : {}),
+      ...(req.query.paymentMode ? { paymentMode: String(req.query.paymentMode) } : {}),
+      ...(fyRange ? { paidAt: { gte: fyRange.gte, lte: fyRange.lte } } : {}),
     },
     include: {
       client: { select: { id: true, companyName: true } },
@@ -250,8 +778,10 @@ router.post("/invoices", requireAdminOrSuperAdmin, validateBody(z.object({
   quotationId: z.string().uuid().optional().nullable(),
   legalRecordId: z.string().uuid().optional().nullable(),
   legalRenewalId: z.string().uuid().optional().nullable(),
+  primaryCategoryId: z.string().uuid().optional().nullable(),
   installmentIds: z.array(z.string().uuid()).optional(),
   autoProvisionDelivery: z.boolean().default(true),
+  serviceStartDate: z.string().optional().nullable(),
   deliveryAssigneeUserId: z.string().uuid().optional().nullable(),
   deliveryAssigneeTeamId: z.string().uuid().optional().nullable(),
   paymentSplits: z.array(z.object({
@@ -287,6 +817,7 @@ router.post("/invoices", requireAdminOrSuperAdmin, validateBody(z.object({
   })).min(1),
 })), asyncHandler(async (req, res) => {
   const b = req.body;
+  await assertBranchAccess(req, b.branchId, b.subBranchId);
   const [profile, client] = await Promise.all([
     req.tenantDb.billingDesignProfile.findUnique({ where: { id: b.billingProfileId } }),
     req.tenantDb.client.findUnique({ where: { id: b.clientId } }),
@@ -297,7 +828,7 @@ router.post("/invoices", requireAdminOrSuperAdmin, validateBody(z.object({
   let subtotal = 0, cgst = 0, sgst = 0, igst = 0;
   const computedItems = b.items.map((it: {
     itemType?: string; serviceId?: string | null; deliverableTaskId?: string | null;
-    description: string; hsnSacCode?: string;
+    description: string; hsnSacCode?: string | null; unitLabel?: string;
     quantity: number; unitRate: number; discountAmount: number; gstRate: number;
   }) => {
     const line = computeLineTax({
@@ -313,12 +844,13 @@ router.post("/invoices", requireAdminOrSuperAdmin, validateBody(z.object({
     cgst = round2(cgst + line.cgstAmount);
     sgst = round2(sgst + line.sgstAmount);
     igst = round2(igst + line.igstAmount);
-    return { ...it, ...line };
+    return { ...it, hsnSacCode: b.billingType === BillingTaxType.NON_GST ? null : (it.hsnSacCode ?? null), unitLabel: it.unitLabel || "Nos", ...line };
   });
 
   const discountAmount = applyHeaderDiscount(subtotal, b.discountType, b.discountValue);
   const rawTotal = subtotal - discountAmount + cgst + sgst + igst;
   const grandTotal = Math.round(rawTotal);
+  if (grandTotal <= 0) throw new AppError(400, "Invoice Grand Total must be greater than ₹0", "ZERO_TOTAL_INVOICE");
   const roundOffAmount = round2(grandTotal - rawTotal);
 
   const prefix = b.billingType === BillingTaxType.GST ? profile.gstInvoicePrefix : profile.nonGstInvoicePrefix;
@@ -421,15 +953,35 @@ router.post("/invoices", requireAdminOrSuperAdmin, validateBody(z.object({
       legalRecord?: { id: string; recordCode: string; title: string };
     } = {};
 
-    // 1. Auto-create Digital Marketing / Subscription Engagement
+    // 1. Auto-create Digital Marketing / Subscription Engagement (loads real ServicePlan deliverables + multi-month cycles!)
     if (shouldAutoEngagement && autoEngagementCode) {
       const firstDm = dmLines[0];
       const dmSrvId = firstDm.serviceId || fallbackDmService?.id;
       if (dmSrvId) {
-        const startDt = new Date();
-        const endDt = addCycles(startDt, BillingCycleUnit.MONTHLY, 1);
+        const startDt = b.serviceStartDate ? new Date(b.serviceStartDate) : new Date();
+        const isFutureStart = startDt.getTime() > Date.now() + 12 * 3600 * 1000;
         const dmContractVal = round2(dmLines.reduce((s: number, it: { totalAmount: number }) => s + Number(it.totalAmount), 0));
         const dmTaxable = round2(dmLines.reduce((s: number, it: { taxableAmount: number }) => s + Number(it.taxableAmount), 0));
+
+        // Try to match an active ServicePlan (with deliverable templates like 3 Reels, 2 YT Shorts) for this service
+        const matchingPlan = await tx.servicePlan.findFirst({
+          where: { serviceId: dmSrvId, isActive: true },
+          include: {
+            deliverableTemplates: {
+              include: { taskMaster: true },
+              orderBy: { sortOrder: "asc" },
+            },
+          },
+          orderBy: { createdAt: "asc" },
+        });
+
+        const inferredCycles =
+          dmLines.length === 1 && !firstDm.deliverableTaskId && Number(firstDm.quantity) > 1 && Number(firstDm.quantity) <= 24
+            ? Number(firstDm.quantity)
+            : 1;
+        const endDt = addCycles(startDt, BillingCycleUnit.MONTHLY, inferredCycles);
+        const perCycleBase = round2((dmTaxable || dmContractVal) / inferredCycles);
+
         const eng = await tx.serviceEngagement.create({
           data: {
             engagementCode: autoEngagementCode,
@@ -437,43 +989,95 @@ router.post("/invoices", requireAdminOrSuperAdmin, validateBody(z.object({
             subBranchId: b.subBranchId ?? null,
             clientId: b.clientId,
             serviceId: dmSrvId,
+            planId: matchingPlan?.id ?? null,
             billingType: b.billingType,
             billingCycle: BillingCycleUnit.MONTHLY,
             scheduleMode: InstallmentScheduleMode.SUBSCRIPTION_ADVANCE,
-            totalServiceCycles: 1,
+            totalServiceCycles: inferredCycles,
             advanceCyclesPaid: 0,
-            unitCyclePrice: dmTaxable || dmContractVal,
+            unitCyclePrice: perCycleBase,
             gstRate: b.billingType === BillingTaxType.GST ? Number(firstDm.gstRate || 18) : 0,
             totalContractValue: dmContractVal,
             serviceStartDate: startDt,
             serviceEndDate: endDt,
             paymentClearTargetDate: new Date(b.dueDate),
+            status: isFutureStart ? EngagementStatus.PENDING_START : EngagementStatus.ACTIVE,
           },
         });
-        const cycle = await tx.serviceCycle.create({
-          data: {
-            engagementId: eng.id,
-            cycleNumber: 1,
-            cycleLabel: `Month 1 (${startDt.toLocaleString("en-IN", { month: "short", year: "numeric" })})`,
-            periodStart: startDt,
-            periodEnd: endDt,
-          },
-        });
-        await tx.cycleCommissionVerification.create({ data: { cycleId: cycle.id } });
-        for (const dl of dmLines) {
-          await tx.cycleDeliverable.create({
+
+        // Build deliverable blueprint: use explicit DM task lines if billed individually, else load plan deliverableTemplates!
+        const explicitTaskLines = dmLines.filter((dl: { deliverableTaskId?: string | null }) => Boolean(dl.deliverableTaskId));
+        const blueprint =
+          explicitTaskLines.length > 0
+            ? explicitTaskLines.map((dl: { deliverableTaskId?: string | null; description: string; quantity: number }) => ({
+                taskMasterId: dl.deliverableTaskId ?? null,
+                title: dl.description,
+                targetCount: Math.max(1, Number(dl.quantity || 1)),
+                unitLabel: "Nos",
+                instructions: null as string | null,
+              }))
+            : matchingPlan && matchingPlan.deliverableTemplates.length > 0
+              ? matchingPlan.deliverableTemplates.map((tpl) => ({
+                  taskMasterId: tpl.taskMasterId,
+                  title: tpl.customTitle || tpl.taskMaster.name,
+                  targetCount: tpl.targetCount,
+                  unitLabel: tpl.unitLabel || tpl.taskMaster.defaultUnitLabel || "Nos",
+                  instructions: tpl.instructions ?? null,
+                }))
+              : dmLines.map((dl: { deliverableTaskId?: string | null; description: string; quantity: number }) => ({
+                  taskMasterId: dl.deliverableTaskId ?? null,
+                  title: dl.description,
+                  targetCount: inferredCycles > 1 ? 1 : Math.max(1, Number(dl.quantity || 1)),
+                  unitLabel: "Nos",
+                  instructions: null as string | null,
+                }));
+
+        for (let idx = 0; idx < blueprint.length; idx++) {
+          const bp = blueprint[idx];
+          await tx.engagementDeliverableConfig.create({
             data: {
-              cycleId: cycle.id,
-              taskMasterId: dl.deliverableTaskId ?? null,
-              title: dl.description,
-              targetCount: Math.max(1, Number(dl.quantity || 1)),
-              unitLabel: "Nos",
-              assignedToUserId: b.deliveryAssigneeUserId ?? null,
-              assignedTeamId: b.deliveryAssigneeTeamId ?? null,
-              dueDate: endDt,
+              engagementId: eng.id,
+              taskMasterId: bp.taskMasterId,
+              title: bp.title,
+              targetCount: bp.targetCount,
+              unitLabel: bp.unitLabel,
+              instructions: bp.instructions,
+              sortOrder: idx,
             },
           });
         }
+
+        for (let c = 1; c <= inferredCycles; c++) {
+          const cStart = addCycles(startDt, BillingCycleUnit.MONTHLY, c - 1);
+          const cEnd = addCycles(startDt, BillingCycleUnit.MONTHLY, c);
+          const cycle = await tx.serviceCycle.create({
+            data: {
+              engagementId: eng.id,
+              cycleNumber: c,
+              cycleLabel: `Month ${c} (${cStart.toLocaleString("en-IN", { month: "short", year: "numeric" })})`,
+              periodStart: cStart,
+              periodEnd: cEnd,
+              status: c === 1 ? "IN_PROGRESS" : "UPCOMING",
+            },
+          });
+          await tx.cycleCommissionVerification.create({ data: { cycleId: cycle.id, isVerified: false } });
+          for (const bp of blueprint) {
+            await tx.cycleDeliverable.create({
+              data: {
+                cycleId: cycle.id,
+                taskMasterId: bp.taskMasterId,
+                title: bp.title,
+                targetCount: bp.targetCount,
+                unitLabel: bp.unitLabel,
+                instructions: bp.instructions,
+                assignedToUserId: b.deliveryAssigneeUserId ?? null,
+                assignedTeamId: b.deliveryAssigneeTeamId ?? null,
+                dueDate: cEnd,
+              },
+            });
+          }
+        }
+
         resolvedEngagementId = eng.id;
         if (resolvedSourceType === InvoiceSourceType.DIRECT) resolvedSourceType = InvoiceSourceType.SUBSCRIPTION_DM;
         autoCreatedSummary.engagement = {
@@ -562,6 +1166,7 @@ router.post("/invoices", requireAdminOrSuperAdmin, validateBody(z.object({
         projectId: resolvedProjectId,
         quotationId: b.quotationId ?? null,
         legalRecordId: resolvedLegalId,
+        primaryCategoryId: b.primaryCategoryId ?? null,
         dueDate: new Date(b.dueDate),
         placeOfSupplyStateCode: client.stateCode ?? profile.stateCode,
         subtotal,
@@ -575,6 +1180,7 @@ router.post("/invoices", requireAdminOrSuperAdmin, validateBody(z.object({
         grandTotal,
         amountPaid: 0,
         balanceDue: grandTotal,
+        status: InvoiceStatus.UNPAID,
         isReferred: b.isReferred,
         referredByUserId: b.isReferred ? b.referredByUserId ?? null : null,
         externalReferrerName: b.isReferred ? b.externalReferrerName ?? null : null,
@@ -604,6 +1210,17 @@ router.post("/invoices", requireAdminOrSuperAdmin, validateBody(z.object({
       await tx.legalRenewalHistory.updateMany({
         where: { id: b.legalRenewalId },
         data: { linkedInvoiceId: inv.id },
+      });
+    }
+
+    if (b.quotationId) {
+      await tx.quotation.updateMany({
+        where: { id: b.quotationId, status: { in: [QuotationStatus.DRAFT, QuotationStatus.SENT, QuotationStatus.REVISED] } },
+        data: {
+          status: QuotationStatus.ACCEPTED,
+          acceptedAt: new Date(),
+          acceptedBySource: "INVOICE_CONVERTED",
+        },
       });
     }
 
@@ -638,6 +1255,10 @@ router.post("/invoices", requireAdminOrSuperAdmin, validateBody(z.object({
     return { inv, autoCreated: autoCreatedSummary };
   });
 
+  await syncInvoiceReminders(req.tenantDb, created.id);
+  if (autoCreated.engagement?.id) {
+    await syncEngagementReminders(req.tenantDb, autoCreated.engagement.id);
+  }
   const verifyUrl = await buildVerifyUrl(req.tenantDb, docTypeKey, created.invoiceNo, created.publicVerifyToken);
   const qrDataUrl = await generateQrDataUrl(verifyUrl);
   return sendSuccess(res, { ...created, verifyUrl, qrDataUrl, autoCreated }, "Invoice created", 201);
@@ -868,6 +1489,22 @@ router.post("/receipts", requireAdminOrSuperAdmin, validateBody(z.object({
     }
   }
 
+  await syncInvoiceReminders(req.tenantDb, inv.id);
+  if (inv.engagementId) {
+    await syncEngagementReminders(req.tenantDb, inv.engagementId);
+  }
+  const clientInfo = await req.tenantDb.client.findUnique({ where: { id: inv.clientId }, select: { companyName: true, primaryContact: true, email: true, phone: true, whatsappPhone: true } });
+  const verifyUrl = await buildVerifyUrl(req.tenantDb, "PAYMENT_RECEIPT", receipts[0].receiptNo, receipts[0].publicVerifyToken);
+  void dispatchMultiChannelMessage(req.tenantDb, {
+    branchId: inv.branchId, subBranchId: inv.subBranchId, purpose: EmailPurpose.BILLING_INVOICE,
+    toEmail: clientInfo?.email, toPhone: clientInfo?.whatsappPhone || clientInfo?.phone,
+    recipientName: clientInfo?.primaryContact || clientInfo?.companyName,
+    subject: `${newDue <= 0 ? "Full Payment Received" : "Partial Payment Received"} — ${inv.invoiceNo} (Receipt ${receipts[0].receiptNo})`,
+    htmlBody: `<p>Dear ${clientInfo?.primaryContact || clientInfo?.companyName || "Client"},</p><p>We have received your payment of <b style="color:#047857;">₹${totalPayingNow.toLocaleString("en-IN")}</b> against Invoice <strong>${inv.invoiceNo}</strong> (Receipt: <b>${receipts[0].receiptNo}</b>).</p><p>${newDue <= 0 ? '<b style="color:#047857;">Your invoice is now PAID IN FULL (₹0 Due).</b>' : `Remaining Balance Due: <b style="color:#dc2626;">₹${newDue.toLocaleString("en-IN")}</b>.`}</p><p><a href="${verifyUrl}">Verify Receipt Authenticity Online</a></p>`,
+    textBody: `Payment Received: Rs.${totalPayingNow.toLocaleString("en-IN")} against Invoice ${inv.invoiceNo} (Receipt ${receipts[0].receiptNo}). ${newDue <= 0 ? "Invoice PAID in full!" : `Balance Due: Rs.${newDue.toLocaleString("en-IN")}.`}`,
+    templateCode: newDue <= 0 ? "PAYMENT_FULL_RECEIVED" : "PAYMENT_PARTIAL_RECEIVED",
+    entityType: "PaymentReceipt", entityId: receipts[0].id, sentByUserId: req.user!.sub,
+  });
   return sendSuccess(
     res,
     { ...receipts[0], receipts, count: receipts.length, totalRecorded: totalPayingNow, balanceDue: newDue, invoiceStatus: newStatus },
@@ -878,7 +1515,9 @@ router.post("/receipts", requireAdminOrSuperAdmin, validateBody(z.object({
 
 // --- Financial Accounts & Ledger ---
 router.get("/accounts", requireAdminOrSuperAdmin, asyncHandler(async (req, res) => {
+  const branchWhere = await buildBranchScopeWhere(req);
   return sendSuccess(res, await req.tenantDb.financialAccount.findMany({
+    where: branchWhere,
     include: { transactions: { orderBy: { transactionDate: "desc" }, take: 20 } },
   }));
 }));
@@ -917,51 +1556,120 @@ router.post("/expense-categories", validateBody(z.object({
 }));
 
 router.get("/expenses", requireAdminOrSuperAdmin, asyncHandler(async (req, res) => {
+  const branchWhere = await buildBranchScopeWhere(req);
+  const fyRange = parseFinancialYearRange(req.query.financialYear ? String(req.query.financialYear) : null);
   return sendSuccess(res, await req.tenantDb.expense.findMany({
-    where: { deletedAt: null },
-    include: { category: true, branch: { select: { name: true } } },
+    where: {
+      deletedAt: null,
+      ...branchWhere,
+      ...(req.query.categoryId ? { categoryId: String(req.query.categoryId) } : {}),
+      ...(req.query.paymentMode ? { paymentMode: String(req.query.paymentMode) } : {}),
+      ...(req.query.approvalStatus ? { approvalStatus: String(req.query.approvalStatus) as ExpenseApprovalStatus } : {}),
+      ...(fyRange ? { expenseDate: { gte: fyRange.gte, lte: fyRange.lte } } : {}),
+    },
+    include: { category: true, branch: { select: { id: true, name: true, branchCode: true } }, subBranch: { select: { id: true, name: true } } },
     orderBy: { expenseDate: "desc" },
   }));
 }));
 
-router.post("/expenses", requirePermission("EXPENSES", "canCreate"), validateBody(z.object({
-  branchId: z.string().uuid(),
-  subBranchId: z.string().uuid().optional().nullable(),
-  categoryId: z.string().uuid(),
-  projectId: z.string().uuid().optional().nullable(),
-  title: z.string().min(2),
-  amount: z.coerce.number().positive(),
-  gstInputAmount: z.coerce.number().min(0).default(0),
-  expenseDate: z.string(),
-  paymentMode: z.string().min(2),
-  vendorName: z.string().optional(),
-  notes: z.string().optional(),
-})), asyncHandler(async (req, res) => {
-  const expenseCode = await nextDocumentNumber(req.tenantDb, { docType: "EXPENSE", prefix: "EXP", financialYear: getFinancialYear(), branchId: req.body.branchId });
-  const rule = await req.tenantDb.approvalRule.findUnique({ where: { actionCode: "EXPENSE_CLAIM" } });
-  const needsApproval = rule?.isActive && (!rule.thresholdAmount || req.body.amount >= Number(rule.thresholdAmount)) && !req.user!.isSuperAdmin;
-
-  const expense = await req.tenantDb.expense.create({
-    data: {
-      ...req.body,
-      expenseCode,
-      expenseDate: new Date(req.body.expenseDate),
-      approvalStatus: needsApproval ? ExpenseApprovalStatus.PENDING_APPROVAL : ExpenseApprovalStatus.APPROVED,
-      approvedById: needsApproval ? null : req.user!.sub,
-    },
+router.post("/expenses", requirePermission("EXPENSES", "canCreate"), expenseBillUploader.single("billFile"), asyncHandler(async (req, res) => {
+  const b = z.object({
+    branchId: z.string().uuid(),
+    subBranchId: z.string().uuid().optional().nullable(),
+    categoryId: z.string().uuid(),
+    projectId: z.string().uuid().optional().nullable(),
+    engagementId: z.string().uuid().optional().nullable(),
+    financialAccountId: z.string().uuid().optional().nullable(),
+    title: z.string().min(2),
+    amount: z.coerce.number().positive(),
+    gstInputAmount: z.coerce.number().min(0).default(0),
+    expenseDate: z.string(),
+    paymentMode: z.string().min(2),
+    vendorName: z.string().optional().nullable(),
+    notes: z.string().optional().nullable(),
+  }).parse({
+    ...req.body,
+    subBranchId: req.body.subBranchId || null,
+    projectId: req.body.projectId || null,
+    engagementId: req.body.engagementId || null,
+    financialAccountId: req.body.financialAccountId || null,
   });
-  if (needsApproval) {
-    await req.tenantDb.approvalRequest.create({
+
+  await assertBranchAccess(req, b.branchId, b.subBranchId);
+  const expenseCode = await nextDocumentNumber(req.tenantDb, { docType: "EXPENSE", prefix: "EXP", financialYear: getFinancialYear(), branchId: b.branchId });
+  const rule = await req.tenantDb.approvalRule.findUnique({ where: { actionCode: "EXPENSE_CLAIM" } });
+  const needsApproval = rule?.isActive && (!rule.thresholdAmount || b.amount >= Number(rule.thresholdAmount)) && !req.user!.isSuperAdmin;
+  const billFileUrl = req.file ? toPublicUploadUrl("expenses", req.file.filename) : null;
+
+  const expense = await req.tenantDb.$transaction(async (tx) => {
+    const exp = await tx.expense.create({
       data: {
-        actionCode: "EXPENSE_CLAIM",
-        entityType: "Expense",
-        entityId: expense.id,
-        requestedById: req.user!.sub,
-        requestSummary: `Expense ${expense.expenseCode}: ₹${expense.amount} (${expense.title})`,
+        branchId: b.branchId,
+        subBranchId: b.subBranchId ?? null,
+        categoryId: b.categoryId,
+        projectId: b.projectId ?? null,
+        engagementId: b.engagementId ?? null,
+        title: b.title,
+        amount: b.amount,
+        gstInputAmount: b.gstInputAmount,
+        expenseDate: new Date(b.expenseDate),
+        paymentMode: b.paymentMode,
+        vendorName: b.vendorName ?? null,
+        billFileUrl,
+        notes: b.notes ?? null,
+        expenseCode,
+        approvalStatus: needsApproval ? ExpenseApprovalStatus.PENDING_APPROVAL : ExpenseApprovalStatus.APPROVED,
+        approvedById: needsApproval ? null : req.user!.sub,
       },
     });
-  }
+    if (needsApproval) {
+      await tx.approvalRequest.create({
+        data: { actionCode: "EXPENSE_CLAIM", entityType: "Expense", entityId: exp.id, requestedById: req.user!.sub, requestSummary: `Expense ${exp.expenseCode}: ₹${exp.amount} (${exp.title})` },
+      });
+    } else if (b.financialAccountId) {
+      const acc = await tx.financialAccount.findUnique({ where: { id: b.financialAccountId } });
+      if (acc) {
+        const nextBal = round2(Number(acc.currentBalance) - b.amount);
+        await tx.financialAccount.update({ where: { id: acc.id }, data: { currentBalance: nextBal } });
+        await tx.accountTransaction.create({
+          data: { accountId: acc.id, entryType: LedgerEntryType.DEBIT, amount: b.amount, balanceAfter: nextBal, referenceType: "Expense", referenceId: exp.id, paymentMode: b.paymentMode, remarks: `${exp.expenseCode}: ${exp.title}` },
+        });
+      }
+    }
+    return exp;
+  });
   return sendSuccess(res, expense, "Expense recorded", 201);
+}));
+
+router.patch("/expenses/:id", requirePermission("EXPENSES", "canEdit"), validateBody(z.object({
+  title: z.string().min(2).optional(),
+  amount: z.coerce.number().positive().optional(),
+  gstInputAmount: z.coerce.number().min(0).optional(),
+  expenseDate: z.string().optional(),
+  paymentMode: z.string().min(2).optional(),
+  vendorName: z.string().optional().nullable(),
+  notes: z.string().optional().nullable(),
+})), asyncHandler(async (req, res) => {
+  const existing = await req.tenantDb.expense.findUnique({ where: { id: req.params.id } });
+  if (!existing || existing.deletedAt) throw new AppError(404, "Expense not found");
+  await assertBranchAccess(req, existing.branchId, existing.subBranchId);
+  const { expenseDate, ...rest } = req.body;
+  const updated = await req.tenantDb.expense.update({
+    where: { id: existing.id },
+    data: { ...rest, ...(expenseDate ? { expenseDate: new Date(expenseDate) } : {}) },
+  });
+  return sendSuccess(res, updated, "Expense updated");
+}));
+
+router.delete("/expenses/:id", requireAdminOrSuperAdmin, asyncHandler(async (req, res) => {
+  const existing = await req.tenantDb.expense.findUnique({ where: { id: req.params.id } });
+  if (!existing || existing.deletedAt) throw new AppError(404, "Expense not found");
+  await assertBranchAccess(req, existing.branchId, existing.subBranchId);
+  return sendSuccess(
+    res,
+    await softDeleteEntity(req.tenantDb, { moduleCode: "EXPENSES", entityType: "Expense", entityId: existing.id, displayTitle: `${existing.expenseCode} — ${existing.title}`, deletedById: req.user!.sub }),
+    "Expense moved to Recycle Bin"
+  );
 }));
 
 export default router;
