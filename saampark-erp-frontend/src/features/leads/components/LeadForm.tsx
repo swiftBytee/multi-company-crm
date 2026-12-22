@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useEffect, useRef } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
@@ -38,7 +38,7 @@ export function LeadForm({
   record: LeadRecord | null;
   onClose: () => void;
 }) {
-  const formRef = React.useRef<HTMLFormElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
   const activeBranchId = useTenantStore((s) => s.activeBranchId);
   const activeSubBranchId = useTenantStore((s) => s.activeSubBranchId);
   const createMut = useCreateLead();
@@ -72,7 +72,7 @@ export function LeadForm({
 
   const isReferred = watch("isReferred");
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (!visible) return;
     if (isAdd || !record) {
       reset({ ...leadFormDefaults, branchId: activeBranchId || branches[0]?.id || "", subBranchId: activeSubBranchId || "" });

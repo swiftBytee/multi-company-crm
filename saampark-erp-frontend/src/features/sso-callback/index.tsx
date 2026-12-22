@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AlertCircle, CheckCircle2, ShieldCheck } from "lucide-react";
 import { apiClient, getTenantDomain } from "@/common/utility/apiClient";
@@ -25,12 +25,12 @@ export function SsoCallbackIndex() {
   const router = useRouter();
   const params = useSearchParams();
   const setSession = useTenantStore((s) => s.setSession);
-  const calledRef = React.useRef(false);
+  const calledRef = useRef(false);
 
-  const [status, setStatus] = React.useState<"loading" | "success" | "error">("loading");
-  const [errorMsg, setErrorMsg] = React.useState("");
+  const [status, setStatus] = useState<"loading" | "success" | "error">("loading");
+  const [errorMsg, setErrorMsg] = useState("");
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (calledRef.current) return;
     calledRef.current = true;
 

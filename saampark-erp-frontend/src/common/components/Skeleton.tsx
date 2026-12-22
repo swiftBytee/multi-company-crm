@@ -1,6 +1,5 @@
 "use client";
 
-import * as React from "react";
 import { cn } from "@/common/utility/cn";
 
 export function Skeleton({ className }: { className?: string }) {

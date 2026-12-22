@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -67,24 +67,15 @@ interface TicketRow {
   messages: TicketMessage[];
 }
 
-function MediaAttachmentList({
-  attachments,
-}: {
-  attachments?: TicketMediaAttachment[] | null;
-}) {
+function MediaAttachmentList({ attachments }: { attachments?: TicketMediaAttachment[] | null }) {
   if (!Array.isArray(attachments) || attachments.length === 0) return null;
   return (
     <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2">
       {attachments.map((att, idx) => {
         if (att.expired || !att.url) {
           return (
-            <div
-              key={`exp-${idx}`}
-              className="p-2 border border-dashed border-border rounded-sm bg-muted/40 text-[11px] text-muted-foreground sm:col-span-2"
-            >
-              <strong>{att.fileName}</strong> —{" "}
-              {att.expiredNotice ||
-                "Auto-deleted after 2-month server retention policy"}
+            <div key={`exp-${idx}`} className="p-2 border border-dashed border-border rounded-sm bg-muted/40 text-[11px] text-muted-foreground sm:col-span-2">
+              <strong>{att.fileName}</strong> — {att.expiredNotice || "Auto-deleted after 2-month server retention policy"}
             </div>
           );
         }
@@ -98,50 +89,26 @@ function MediaAttachmentList({
               rel="noreferrer"
               className="block border border-border rounded-sm overflow-hidden bg-black/5 hover:border-primary transition-colors"
             >
-              <img
-                src={src}
-                alt={att.fileName}
-                className="w-full max-h-48 object-cover"
-              />
-              <p className="px-2 py-1 text-[10px] font-medium truncate text-muted-foreground">
-                {att.fileName}
-              </p>
+              <img src={src} alt={att.fileName} className="w-full max-h-48 object-cover" />
+              <p className="px-2 py-1 text-[10px] font-medium truncate text-muted-foreground">{att.fileName}</p>
             </a>
           );
         }
         if (att.mediaType === "audio") {
           return (
-            <div
-              key={`${att.url}-${idx}`}
-              className="p-2 border border-border rounded-sm bg-muted/40 space-y-1 sm:col-span-2"
-            >
+            <div key={`${att.url}-${idx}`} className="p-2 border border-border rounded-sm bg-muted/40 space-y-1 sm:col-span-2">
               <p className="text-[10.5px] font-semibold inline-flex items-center gap-1 text-foreground">
                 <Volume2 size={12} className="text-primary" /> {att.fileName}
               </p>
-              <audio
-                controls
-                preload="metadata"
-                src={src}
-                className="w-full h-9"
-              />
+              <audio controls preload="metadata" src={src} className="w-full h-9" />
             </div>
           );
         }
         if (att.mediaType === "video") {
           return (
-            <div
-              key={`${att.url}-${idx}`}
-              className="border border-border rounded-sm overflow-hidden bg-black sm:col-span-2"
-            >
-              <video
-                controls
-                preload="metadata"
-                src={src}
-                className="w-full max-h-64"
-              />
-              <p className="px-2 py-1 text-[10px] text-slate-200 bg-slate-900 truncate">
-                {att.fileName}
-              </p>
+            <div key={`${att.url}-${idx}`} className="border border-border rounded-sm overflow-hidden bg-black sm:col-span-2">
+              <video controls preload="metadata" src={src} className="w-full max-h-64" />
+              <p className="px-2 py-1 text-[10px] text-slate-200 bg-slate-900 truncate">{att.fileName}</p>
             </div>
           );
         }
@@ -188,11 +155,7 @@ function SelectedFilesStrip({
           >
             {icon}
             <span className="max-w-[160px] truncate">{f.name}</span>
-            <button
-              type="button"
-              onClick={() => onRemove(idx)}
-              className="text-muted-foreground hover:text-danger cursor-pointer"
-            >
+            <button type="button" onClick={() => onRemove(idx)} className="text-muted-foreground hover:text-danger cursor-pointer">
               <X size={11} />
             </button>
           </span>
@@ -210,81 +173,50 @@ export function TicketsIndex() {
   const { data: staffUsers = [] } = useQuery({
     queryKey: ["rbac-users"],
     enabled: !isClient,
-    queryFn: async () =>
-      (
-        await apiClient.get<
-          Array<{ id: string; fullName: string; email: string }>
-        >("/api/rbac/users")
-      ).data,
+    queryFn: async () => (await apiClient.get<Array<{ id: string; fullName: string; email: string }>>("/api/rbac/users")).data,
   });
 
   const assignTicketMut = useMutation({
-    mutationFn: async ({
-      id,
-      assignedToId,
-    }: {
-      id: string;
-      assignedToId: string | null;
-    }) =>
+    mutationFn: async ({ id, assignedToId }: { id: string; assignedToId: string | null }) =>
       apiClient.patch(`/api/projects/tickets/${id}/assign`, { assignedToId }),
-    onSuccess: (res) => {
-      qc.invalidateQueries({ queryKey: ["erp-tickets"] });
-      toast.success(res.message || "Ticket assignment updated");
-    },
-    onError: (e) =>
-      toast.error(e instanceof Error ? e.message : "Assign failed"),
+    onSuccess: (res) => { qc.invalidateQueries({ queryKey: ["erp-tickets"] }); toast.success(res.message || "Ticket assignment updated"); },
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Assign failed"),
   });
 
   const reopenMut = useMutation({
-    mutationFn: async (id: string) =>
-      apiClient.post(`/api/projects/tickets/${id}/reopen`, {}),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["erp-tickets"] });
-      toast.success("Ticket reopened");
-    },
-    onError: (e) =>
-      toast.error(e instanceof Error ? e.message : "Reopen failed"),
+    mutationFn: async (id: string) => apiClient.post(`/api/projects/tickets/${id}/reopen`, {}),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["erp-tickets"] }); toast.success("Ticket reopened"); },
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Reopen failed"),
   });
 
   const { data: tickets = [], isLoading } = useQuery({
     queryKey: ["erp-tickets"],
-    queryFn: async () =>
-      (await apiClient.get<TicketRow[]>("/api/projects/tickets")).data,
+    queryFn: async () => (await apiClient.get<TicketRow[]>("/api/projects/tickets")).data,
   });
   const { data: clients = [] } = useQuery({
     queryKey: ["erp-clients", null],
     enabled: !isClient,
-    queryFn: async () =>
-      (
-        await apiClient.get<
-          Array<{ id: string; companyName: string; clientCode: string }>
-        >("/api/crm/clients")
-      ).data,
+    queryFn: async () => (await apiClient.get<Array<{ id: string; companyName: string; clientCode: string }>>("/api/crm/clients")).data,
   });
   const { data: projects = [] } = useQuery({
     queryKey: ["erp-projects"],
-    queryFn: async () =>
-      (
-        await apiClient.get<
-          Array<{ id: string; projectCode: string; title: string }>
-        >("/api/projects")
-      ).data,
+    queryFn: async () => (await apiClient.get<Array<{ id: string; projectCode: string; title: string }>>("/api/projects")).data,
   });
 
   // Create Ticket state
-  const [createOpen, setCreateOpen] = React.useState(false);
-  const [clientId, setClientId] = React.useState("");
-  const [projectId, setProjectId] = React.useState("");
-  const [subject, setSubject] = React.useState("");
-  const [description, setDescription] = React.useState("");
-  const [priority, setPriority] = React.useState("HIGH");
-  const [createFiles, setCreateFiles] = React.useState<File[]>([]);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [clientId, setClientId] = useState("");
+  const [projectId, setProjectId] = useState("");
+  const [subject, setSubject] = useState("");
+  const [description, setDescription] = useState("");
+  const [priority, setPriority] = useState("HIGH");
+  const [createFiles, setCreateFiles] = useState<File[]>([]);
 
   // Reply Thread state
-  const [activeId, setActiveId] = React.useState<string | null>(null);
-  const [replyText, setReplyText] = React.useState("");
-  const [replyFiles, setReplyFiles] = React.useState<File[]>([]);
-  const [isInternal, setIsInternal] = React.useState(false);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [replyText, setReplyText] = useState("");
+  const [replyFiles, setReplyFiles] = useState<File[]>([]);
+  const [isInternal, setIsInternal] = useState(false);
 
   const activeTicket = tickets.find((t) => t.id === activeId) ?? null;
 
@@ -298,11 +230,10 @@ export function TicketsIndex() {
       fd.append("priority", priority);
       for (const f of createFiles) fd.append("attachments", f);
       return (
-        await apiClient.post<{
-          notifiedCount: number;
-          unassignedBroadcast: boolean;
-          attachmentsCount?: number;
-        }>("/api/projects/tickets", fd)
+        await apiClient.post<{ notifiedCount: number; unassignedBroadcast: boolean; attachmentsCount?: number }>(
+          "/api/projects/tickets",
+          fd
+        )
       ).data;
     },
     onSuccess: (res) => {
@@ -310,15 +241,14 @@ export function TicketsIndex() {
       toast.success(
         res.unassignedBroadcast
           ? `Ticket raised — Unassigned Alert broadcast to ${res.notifiedCount} staff`
-          : `Ticket raised — notified ${res.notifiedCount} assigned member(s)`,
+          : `Ticket raised — notified ${res.notifiedCount} assigned member(s)`
       );
       setCreateOpen(false);
       setSubject("");
       setDescription("");
       setCreateFiles([]);
     },
-    onError: (e) =>
-      toast.error(e instanceof Error ? e.message : "Failed to raise ticket"),
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Failed to raise ticket"),
   });
 
   const replyMut = useMutation({
@@ -335,33 +265,25 @@ export function TicketsIndex() {
       setReplyFiles([]);
       toast.success("Reply posted");
     },
-    onError: (e) =>
-      toast.error(e instanceof Error ? e.message : "Reply failed"),
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Reply failed"),
   });
 
   const resolveMut = useMutation({
-    mutationFn: async (id: string) =>
-      apiClient.patch(`/api/projects/tickets/${id}/status`, {
-        status: "RESOLVED",
-      }),
+    mutationFn: async (id: string) => apiClient.patch(`/api/projects/tickets/${id}/status`, { status: "RESOLVED" }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["erp-tickets"] });
       toast.success("Ticket marked RESOLVED");
     },
   });
 
-  const columns = React.useMemo<ColumnDef<TicketRow>[]>(
+  const columns = useMemo<ColumnDef<TicketRow>[]>(
     () => [
       {
         accessorKey: "ticketNo",
         header: "Ticket",
         cell: ({ row }) => (
           <div>
-            <button
-              type="button"
-              onClick={() => setActiveId(row.original.id)}
-              className="font-mono font-bold text-primary hover:underline cursor-pointer"
-            >
+            <button type="button" onClick={() => setActiveId(row.original.id)} className="font-mono font-bold text-primary hover:underline cursor-pointer">
               {row.original.ticketNo}
             </button>
             <p className="font-bold text-foreground">{row.original.subject}</p>
@@ -374,11 +296,7 @@ export function TicketsIndex() {
         cell: ({ row }) => (
           <div>
             <p className="font-semibold">{row.original.client.companyName}</p>
-            <p className="text-[11px] text-muted-foreground">
-              {row.original.project
-                ? `${row.original.project.projectCode} — ${row.original.project.title}`
-                : "General / Unlinked"}
-            </p>
+            <p className="text-[11px] text-muted-foreground">{row.original.project ? `${row.original.project.projectCode} — ${row.original.project.title}` : "General / Unlinked"}</p>
           </div>
         ),
       },
@@ -387,19 +305,13 @@ export function TicketsIndex() {
         header: "Thread & Media",
         cell: ({ row }) => {
           const mediaCount = row.original.messages.reduce(
-            (sum, m) =>
-              sum +
-              (Array.isArray(m.attachmentsJson) ? m.attachmentsJson.length : 0),
-            0,
+            (sum, m) => sum + (Array.isArray(m.attachmentsJson) ? m.attachmentsJson.length : 0),
+            0
           );
           return (
             <div className="flex flex-wrap gap-1">
               <Badge tone="slate">{row.original.messages.length} msgs</Badge>
-              {mediaCount > 0 && (
-                <Badge tone="purple">
-                  <Paperclip size={10} /> {mediaCount} media
-                </Badge>
-              )}
+              {mediaCount > 0 && <Badge tone="purple"><Paperclip size={10} /> {mediaCount} media</Badge>}
             </div>
           );
         },
@@ -407,36 +319,17 @@ export function TicketsIndex() {
       {
         accessorKey: "priority",
         header: "Priority",
-        cell: ({ row }) => (
-          <Badge
-            tone={
-              row.original.priority === "HIGH" ||
-              row.original.priority === "URGENT"
-                ? "rose"
-                : "blue"
-            }
-          >
-            {row.original.priority}
-          </Badge>
-        ),
+        cell: ({ row }) => <Badge tone={row.original.priority === "HIGH" || row.original.priority === "URGENT" ? "rose" : "blue"}>{row.original.priority}</Badge>,
       },
       {
         accessorKey: "status",
         header: "Status & Escalation",
         cell: ({ row }) => {
-          const escalated =
-            !row.original.assignedToId &&
-            row.original.messages.some(
-              (m) => m.senderName === "System Escalation",
-            );
+          const escalated = !row.original.assignedToId && row.original.messages.some((m) => m.senderName === "System Escalation");
           return (
             <div className="space-y-1">
               <StatusBadge status={row.original.status} />
-              {escalated && (
-                <Badge tone="amber" className="block w-fit text-[10px]">
-                  Dev Exited — Reassign
-                </Badge>
-              )}
+              {escalated && <Badge tone="amber" className="block w-fit text-[10px]">Dev Exited — Reassign</Badge>}
             </div>
           );
         },
@@ -448,35 +341,16 @@ export function TicketsIndex() {
         cell: ({ row }) => (
           <RowActions
             extraActions={[
-              {
-                label: "Open Thread",
-                icon: <MessageSquare size={13} className="text-primary" />,
-                onClick: () => setActiveId(row.original.id),
-              },
-              ...(row.original.status !== "RESOLVED" &&
-              row.original.status !== "CLOSED"
-                ? [
-                    {
-                      label: "Resolve",
-                      icon: (
-                        <CheckCircle2 size={13} className="text-emerald-600" />
-                      ),
-                      onClick: () => resolveMut.mutate(row.original.id),
-                    },
-                  ]
-                : [
-                    {
-                      label: "Reopen",
-                      icon: <RotateCcw size={13} className="text-amber-600" />,
-                      onClick: () => reopenMut.mutate(row.original.id),
-                    },
-                  ]),
+              { label: "Open Thread", icon: <MessageSquare size={13} className="text-primary" />, onClick: () => setActiveId(row.original.id) },
+              ...(row.original.status !== "RESOLVED" && row.original.status !== "CLOSED"
+                ? [{ label: "Resolve", icon: <CheckCircle2 size={13} className="text-emerald-600" />, onClick: () => resolveMut.mutate(row.original.id) }]
+                : [{ label: "Reopen", icon: <RotateCcw size={13} className="text-amber-600" />, onClick: () => reopenMut.mutate(row.original.id) }]),
             ]}
           />
         ),
       },
     ],
-    [resolveMut],
+    [resolveMut]
   );
 
   return (
@@ -484,25 +358,16 @@ export function TicketsIndex() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="text-lg font-extrabold tracking-tight inline-flex items-center gap-2">
-            <MessageSquare size={18} className="text-primary" /> Support Tickets
-            (Text, Image, Audio &amp; Video)
+            <MessageSquare size={18} className="text-primary" /> Support Tickets (Text, Image, Audio &amp; Video)
           </h1>
           <p className="text-xs text-muted-foreground">
-            Project-scoped support tickets supporting screenshots, voice notes,
-            audio clips, screen-recording videos &amp; team alerts.
+            Project-scoped support tickets supporting screenshots, voice notes, audio clips, screen-recording videos &amp; team alerts.
           </p>
         </div>
-        <Button size="sm" onClick={() => setCreateOpen(true)}>
-          <Plus size={14} /> Raise Ticket
-        </Button>
+        <Button size="sm" onClick={() => setCreateOpen(true)}><Plus size={14} /> Raise Ticket</Button>
       </div>
 
-      <DataTable
-        columns={columns}
-        data={tickets}
-        isLoading={isLoading}
-        searchPlaceholder="Search ticket no, subject, client..."
-      />
+      <DataTable columns={columns} data={tickets} isLoading={isLoading} searchPlaceholder="Search ticket no, subject, client..." />
 
       {/* Raise Ticket Modal with Image / Audio / Video / Voice Recorder */}
       <AppPopup
@@ -516,17 +381,11 @@ export function TicketsIndex() {
             <Button
               onClick={() => raiseMut.mutate()}
               isLoading={raiseMut.isPending}
-              disabled={
-                (!isClient && !clientId) ||
-                subject.trim().length < 3 ||
-                description.trim().length < 3
-              }
+              disabled={(!isClient && !clientId) || subject.trim().length < 3 || description.trim().length < 3}
             >
               Submit Ticket
             </Button>
-            <Button variant="secondary" onClick={() => setCreateOpen(false)}>
-              Cancel
-            </Button>
+            <Button variant="secondary" onClick={() => setCreateOpen(false)}>Cancel</Button>
           </>
         }
       >
@@ -536,11 +395,7 @@ export function TicketsIndex() {
               <div>
                 <Label required>Client</Label>
                 <SearchableSelect
-                  options={clients.map((c) => ({
-                    value: c.id,
-                    label: c.companyName,
-                    badge: c.clientCode,
-                  }))}
+                  options={clients.map((c) => ({ value: c.id, label: c.companyName, badge: c.clientCode }))}
                   value={clientId}
                   onChange={setClientId}
                   placeholder="Search client..."
@@ -548,15 +403,9 @@ export function TicketsIndex() {
               </div>
             )}
             <div>
-              <Label>
-                Project (Optional — Unassigned triggers Urgent Broadcast)
-              </Label>
+              <Label>Project (Optional — Unassigned triggers Urgent Broadcast)</Label>
               <SearchableSelect
-                options={projects.map((p) => ({
-                  value: p.id,
-                  label: p.title,
-                  badge: p.projectCode,
-                }))}
+                options={projects.map((p) => ({ value: p.id, label: p.title, badge: p.projectCode }))}
                 value={projectId}
                 onChange={setProjectId}
                 placeholder="Select project..."
@@ -567,11 +416,7 @@ export function TicketsIndex() {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="sm:col-span-2">
               <Label required>Subject</Label>
-              <Input
-                value={subject}
-                onChange={(e) => setSubject(e.target.value)}
-                placeholder="Checkout button issue on mobile"
-              />
+              <Input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Checkout button issue on mobile" />
             </div>
             <div>
               <Label>Priority</Label>
@@ -579,30 +424,20 @@ export function TicketsIndex() {
                 isClearable={false}
                 value={priority}
                 onChange={setPriority}
-                options={[
-                  { value: "LOW", label: "Low" },
-                  { value: "MEDIUM", label: "Medium" },
-                  { value: "HIGH", label: "High" },
-                  { value: "URGENT", label: "Urgent" },
-                ]}
+                options={[{ value: "LOW", label: "Low" }, { value: "MEDIUM", label: "Medium" }, { value: "HIGH", label: "High" }, { value: "URGENT", label: "Urgent" }]}
               />
             </div>
           </div>
 
           <div>
             <Label required>Description</Label>
-            <Textarea
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Describe the issue clearly..."
-            />
+            <Textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Describe the issue clearly..." />
           </div>
 
           <div className="space-y-2 p-3 border border-dashed border-border rounded-sm bg-muted/25">
             <div className="flex flex-wrap items-center gap-2">
               <label className="inline-flex items-center gap-1.5 h-8 px-3 rounded-sm border border-border bg-surface hover:bg-surface-hover text-xs font-semibold cursor-pointer">
-                <Paperclip size={13} className="text-primary" /> Attach Image /
-                Audio / Video
+                <Paperclip size={13} className="text-primary" /> Attach Image / Audio / Video
                 <input
                   type="file"
                   multiple
@@ -610,41 +445,18 @@ export function TicketsIndex() {
                   className="hidden"
                   onChange={(e) => {
                     const picked = Array.from(e.target.files ?? []);
-                    if (picked.length)
-                      setCreateFiles((prev) =>
-                        [...prev, ...picked].slice(0, 6),
-                      );
+                    if (picked.length) setCreateFiles((prev) => [...prev, ...picked].slice(0, 6));
                     e.target.value = "";
                   }}
                 />
               </label>
-              <div className="px-3 py-2 rounded-sm border border-amber-300 bg-amber-50/80 dark:bg-amber-950/30 text-[11px] font-semibold text-amber-900 dark:text-amber-200 flex items-center gap-2">
-                <span>Retention Policy:</span>
-                <span className="font-normal">
-                  All uploaded ticket files, images, videos &amp; voice notes
-                  are stored on the server for{" "}
-                  <strong>2 months (60 days)</strong> only and then
-                  automatically deleted. Please download important proofs before
-                  expiry.
-                </span>
-              </div>
 
-              <span className="text-[10.5px] text-muted-foreground">
-                Supports PNG/JPG/WebP, MP3/WAV/WebM Audio, MP4/WebM Screen Video
-                &amp; PDF (max 50MB)
-              </span>
+              <span className="text-[10.5px] text-muted-foreground">Supports PNG/JPG/WebP, MP3/WAV/WebM Audio, MP4/WebM Screen Video &amp; PDF (max 50MB)</span>
             </div>
             <MediaRecorderBar
-              onRecorded={(file) =>
-                setCreateFiles((prev) => [...prev, file].slice(0, 6))
-              }
+              onRecorded={(file) => setCreateFiles((prev) => [...prev, file].slice(0, 6))}
             />
-            <SelectedFilesStrip
-              files={createFiles}
-              onRemove={(i) =>
-                setCreateFiles((prev) => prev.filter((_, idx) => idx !== i))
-              }
-            />
+            <SelectedFilesStrip files={createFiles} onRemove={(i) => setCreateFiles((prev) => prev.filter((_, idx) => idx !== i))} />
           </div>
         </div>
       </AppPopup>
@@ -653,66 +465,33 @@ export function TicketsIndex() {
       <AppPopup
         visible={Boolean(activeTicket)}
         onClose={() => setActiveId(null)}
-        title={
-          activeTicket
-            ? `${activeTicket.ticketNo} — ${activeTicket.subject}`
-            : "Ticket Thread"
-        }
-        subtitle={
-          activeTicket
-            ? `${activeTicket.client.companyName}${activeTicket.project ? ` • ${activeTicket.project.projectCode}` : ""}`
-            : ""
-        }
+        title={activeTicket ? `${activeTicket.ticketNo} — ${activeTicket.subject}` : "Ticket Thread"}
+        subtitle={activeTicket ? `${activeTicket.client.companyName}${activeTicket.project ? ` • ${activeTicket.project.projectCode}` : ""}` : ""}
         size="xl"
       >
         {activeTicket && (
           <div className="space-y-4">
             <div className="p-3 bg-muted/40 border border-border rounded-sm text-xs flex flex-wrap justify-between gap-2">
-              <p className="flex-1 whitespace-pre-line">
-                {activeTicket.description}
-              </p>
+              <p className="flex-1 whitespace-pre-line">{activeTicket.description}</p>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 {!isClient && (
                   <div className="w-48">
                     <SearchableSelect
                       value={activeTicket.assignedToId || ""}
-                      onChange={(val) =>
-                        assignTicketMut.mutate({
-                          id: activeTicket.id,
-                          assignedToId: val || null,
-                        })
-                      }
+                      onChange={(val) => assignTicketMut.mutate({ id: activeTicket.id, assignedToId: val || null })}
                       placeholder="Assign owner..."
-                      options={staffUsers.map((u) => ({
-                        value: u.id,
-                        label: u.fullName,
-                        subtitle: u.email,
-                      }))}
+                      options={staffUsers.map((u) => ({ value: u.id, label: u.fullName, subtitle: u.email }))}
                     />
                   </div>
                 )}
                 {activeTicket.assignedTo && (
-                  <Badge tone="blue">
-                    <UserCheck size={11} /> {activeTicket.assignedTo.fullName}
-                  </Badge>
+                  <Badge tone="blue"><UserCheck size={11} /> {activeTicket.assignedTo.fullName}</Badge>
                 )}
                 <StatusBadge status={activeTicket.status} />
-                {activeTicket.status !== "RESOLVED" &&
-                activeTicket.status !== "CLOSED" ? (
-                  <Button
-                    size="sm"
-                    variant="success"
-                    onClick={() => resolveMut.mutate(activeTicket.id)}
-                  >
-                    Resolve
-                  </Button>
+                {activeTicket.status !== "RESOLVED" && activeTicket.status !== "CLOSED" ? (
+                  <Button size="sm" variant="success" onClick={() => resolveMut.mutate(activeTicket.id)}>Resolve</Button>
                 ) : (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => reopenMut.mutate(activeTicket.id)}
-                    isLoading={reopenMut.isPending}
-                  >
+                  <Button size="sm" variant="secondary" onClick={() => reopenMut.mutate(activeTicket.id)} isLoading={reopenMut.isPending}>
                     <RotateCcw size={12} /> Reopen
                   </Button>
                 )}
@@ -721,19 +500,12 @@ export function TicketsIndex() {
 
             <div className="px-3 py-2 rounded-sm border border-amber-300 bg-amber-50/80 dark:bg-amber-950/30 text-[11px] font-semibold text-amber-900 dark:text-amber-200 flex items-center gap-2">
               <span>Retention Policy:</span>
-              <span className="font-normal">
-                All uploaded ticket files, images, videos &amp; voice notes are
-                stored on the server for <strong>2 months (60 days)</strong>{" "}
-                only and then automatically deleted. Please download important
-                proofs before expiry.
-              </span>
+              <span className="font-normal">All uploaded ticket files, images, videos &amp; voice notes are stored on the server for <strong>2 months (60 days)</strong> only and then automatically deleted. Please download important proofs before expiry.</span>
             </div>
 
             <div className="space-y-2.5 max-h-[45vh] overflow-y-auto pr-1">
               {activeTicket.messages.length === 0 ? (
-                <p className="text-xs text-muted-foreground text-center py-4">
-                  No replies yet — post a message or media attachment below.
-                </p>
+                <p className="text-xs text-muted-foreground text-center py-4">No replies yet — post a message or media attachment below.</p>
               ) : (
                 activeTicket.messages.map((m) => (
                   <div
@@ -749,9 +521,7 @@ export function TicketsIndex() {
                         {m.senderName} ({m.senderType})
                         {m.isInternalNote ? " • INTERNAL NOTE" : ""}
                       </span>
-                      <span className="text-muted-foreground">
-                        {new Date(m.createdAt).toLocaleString()}
-                      </span>
+                      <span className="text-muted-foreground">{new Date(m.createdAt).toLocaleString()}</span>
                     </div>
                     <p className="whitespace-pre-line">{m.message}</p>
                     <MediaAttachmentList attachments={m.attachmentsJson} />
@@ -761,23 +531,13 @@ export function TicketsIndex() {
             </div>
 
             <div className="space-y-2.5 pt-3 border-t border-border">
-              <Textarea
-                value={replyText}
-                onChange={(e) => setReplyText(e.target.value)}
-                placeholder="Write reply or explain the attached screenshot/audio/video..."
-              />
-              <SelectedFilesStrip
-                files={replyFiles}
-                onRemove={(i) =>
-                  setReplyFiles((prev) => prev.filter((_, idx) => idx !== i))
-                }
-              />
+              <Textarea value={replyText} onChange={(e) => setReplyText(e.target.value)} placeholder="Write reply or explain the attached screenshot/audio/video..." />
+              <SelectedFilesStrip files={replyFiles} onRemove={(i) => setReplyFiles((prev) => prev.filter((_, idx) => idx !== i))} />
 
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <label className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-sm border border-border bg-surface hover:bg-surface-hover text-xs font-semibold cursor-pointer">
-                    <Paperclip size={13} className="text-primary" /> Attach
-                    Media
+                    <Paperclip size={13} className="text-primary" /> Attach Media
                     <input
                       type="file"
                       multiple
@@ -785,28 +545,18 @@ export function TicketsIndex() {
                       className="hidden"
                       onChange={(e) => {
                         const picked = Array.from(e.target.files ?? []);
-                        if (picked.length)
-                          setReplyFiles((prev) =>
-                            [...prev, ...picked].slice(0, 6),
-                          );
+                        if (picked.length) setReplyFiles((prev) => [...prev, ...picked].slice(0, 6));
                         e.target.value = "";
                       }}
                     />
                   </label>
                   <MediaRecorderBar
                     compact
-                    onRecorded={(file) =>
-                      setReplyFiles((prev) => [...prev, file].slice(0, 6))
-                    }
+                    onRecorded={(file) => setReplyFiles((prev) => [...prev, file].slice(0, 6))}
                   />
                   {!isClient && (
                     <label className="inline-flex items-center gap-1.5 text-xs cursor-pointer ml-1">
-                      <input
-                        type="checkbox"
-                        checked={isInternal}
-                        onChange={(e) => setIsInternal(e.target.checked)}
-                        className="accent-primary"
-                      />
+                      <input type="checkbox" checked={isInternal} onChange={(e) => setIsInternal(e.target.checked)} className="accent-primary" />
                       <span>Internal note</span>
                     </label>
                   )}

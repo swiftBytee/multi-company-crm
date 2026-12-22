@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
 import { AlertTriangle } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
 import {
@@ -22,10 +22,10 @@ export interface ConfirmOptions {
 
 type ConfirmFn = (options: ConfirmOptions) => Promise<boolean>;
 
-const ConfirmContext = React.createContext<ConfirmFn | null>(null);
+const ConfirmContext = createContext<ConfirmFn | null>(null);
 
-export function ConfirmProvider({ children }: { children: React.ReactNode }) {
-  const [state, setState] = React.useState<{
+export function ConfirmProvider({ children }: { children: ReactNode }) {
+  const [state, setState] = useState<{
     open: boolean;
     options: ConfirmOptions;
     resolve: ((ok: boolean) => void) | null;
@@ -35,7 +35,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
     resolve: null,
   });
 
-  const confirm = React.useCallback<ConfirmFn>((options) => {
+  const confirm = useCallback<ConfirmFn>((options) => {
     return new Promise<boolean>((resolve) => {
       setState({ open: true, options, resolve });
     });
@@ -81,7 +81,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
 }
 
 export function useConfirm(): ConfirmFn {
-  const ctx = React.useContext(ConfirmContext);
+  const ctx = useContext(ConfirmContext);
   if (!ctx) throw new Error("useConfirm must be used inside ConfirmProvider");
   return ctx;
 }

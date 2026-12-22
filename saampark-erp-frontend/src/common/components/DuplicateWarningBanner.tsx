@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useEffect, useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import { apiClient } from "@/common/utility/apiClient";
 
@@ -20,9 +20,9 @@ export function DuplicateWarningBanner({
   email?: string | null;
   excludeId?: string | null;
 }) {
-  const [dups, setDups] = React.useState<DupData>({ leads: [], clients: [] });
+  const [dups, setDups] = useState<DupData>({ leads: [], clients: [] });
 
-  React.useEffect(() => {
+  useEffect(() => {
     const cleanPhone = (phone || "").replace(/\D/g, "");
     const cleanGstin = (gstin || "").trim();
     const cleanEmail = (email || "").trim();

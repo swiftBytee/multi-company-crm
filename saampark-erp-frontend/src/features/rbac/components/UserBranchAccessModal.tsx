@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Building2, Globe, Plus, Star, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -34,7 +34,7 @@ export function UserBranchAccessModal({
   onClose: () => void;
 }) {
   const qc = useQueryClient();
-  const [rows, setRows] = React.useState<ScopeDraftRow[]>([]);
+  const [rows, setRows] = useState<ScopeDraftRow[]>([]);
 
   const { data: branches = [] } = useQuery({
     queryKey: ["erp-branches"],
@@ -42,7 +42,7 @@ export function UserBranchAccessModal({
     queryFn: async () => (await apiClient.get<BranchRecord[]>("/api/org/branches")).data,
   });
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (!user) return;
     const existing = user.branchAccess ?? [];
     setRows(

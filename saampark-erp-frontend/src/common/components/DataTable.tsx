@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
   type ColumnDef,
   flexRender,
@@ -96,7 +96,7 @@ interface DataTableProps<TData, TValue> {
   dateFieldKey?: string;
   isLoading?: boolean;
   emptyText?: string;
-  toolbarRight?: React.ReactNode;
+  toolbarRight?: ReactNode;
   quickFilters?: DataTableQuickFilter<TData>[];
   exportFilename?: string;
   onRefresh?: () => void;
@@ -116,19 +116,19 @@ export function DataTable<TData, TValue>({
   exportFilename,
   onRefresh,
 }: DataTableProps<TData, TValue>) {
-  const [sorting, setSorting] = React.useState<SortingState>([]);
-  const [globalFilter, setGlobalFilter] = React.useState("");
-  const [filterValues, setFilterValues] = React.useState<Record<string, string>>({});
-  const [monthFilter, setMonthFilter] = React.useState("");
-  const [dateFrom, setDateFrom] = React.useState("");
-  const [dateTo, setDateTo] = React.useState("");
+  const [sorting, setSorting] = useState<SortingState>([]);
+  const [globalFilter, setGlobalFilter] = useState("");
+  const [filterValues, setFilterValues] = useState<Record<string, string>>({});
+  const [monthFilter, setMonthFilter] = useState("");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
 
-  const hasDateValues = React.useMemo(
+  const hasDateValues = useMemo(
     () => !hideDateFilter && data.some((r) => extractRowDateIso(r, dateFieldKey) !== null),
     [data, hideDateFilter, dateFieldKey]
   );
 
-  const filteredData = React.useMemo(() => {
+  const filteredData = useMemo(() => {
     let rows = data;
     if (quickFilters && quickFilters.length > 0) {
       const active = quickFilters.filter((f) => filterValues[f.id]);

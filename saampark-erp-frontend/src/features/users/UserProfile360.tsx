@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -33,6 +33,7 @@ import { apiClient, resolveUploadUrl } from "@/common/utility/apiClient";
 import { KpiCard } from "@/common/components/KpiCard";
 import { DetailPageSkeleton } from "@/common/components/Skeleton";
 import { ProfileNotesSection, type ProfileNoteItem } from "@/common/components/ProfileNotesSection";
+import { UserKycDocumentsPanel } from "./components/UserKycDocumentsPanel";
 import { Tabs } from "@/common/components/Tabs";
 import { StatusBadge } from "@/common/components/StatusBadge";
 import { Badge } from "@/common/components/ui/badge";
@@ -158,16 +159,16 @@ export function UserProfile360({ userId }: { userId: string }) {
   const isAdmin = Boolean(currentUser?.isSuperAdmin) || ["super-admin", "admin", "hr-manager"].includes(activeRole?.slug || "");
   const canEditKyc = isAdmin || currentUser?.id === userId;
 
-  const [tab, setTab] = React.useState("overview");
-  const [kycUploadOpen, setKycUploadOpen] = React.useState(false);
-  const [kycDocType, setKycDocType] = React.useState("PAN");
-  const [kycDocTitle, setKycDocTitle] = React.useState("PAN Card");
-  const [kycDocNumber, setKycDocNumber] = React.useState("");
-  const [kycDocExpiry, setKycDocExpiry] = React.useState("");
-  const [kycFile, setKycFile] = React.useState<File | null>(null);
+  const [tab, setTab] = useState("overview");
+  const [kycUploadOpen, setKycUploadOpen] = useState(false);
+  const [kycDocType, setKycDocType] = useState("PAN");
+  const [kycDocTitle, setKycDocTitle] = useState("PAN Card");
+  const [kycDocNumber, setKycDocNumber] = useState("");
+  const [kycDocExpiry, setKycDocExpiry] = useState("");
+  const [kycFile, setKycFile] = useState<File | null>(null);
 
-  const [kycDetailsOpen, setKycDetailsOpen] = React.useState(false);
-  const [kycForm, setKycForm] = React.useState({
+  const [kycDetailsOpen, setKycDetailsOpen] = useState(false);
+  const [kycForm, setKycForm] = useState({
     panNumber: "", aadhaarMasked: "", uanNumber: "", esicNumber: "",
     bankName: "", bankAccountNo: "", bankIfsc: "",
     dateOfBirth: "", bloodGroup: "", personalEmail: "",
@@ -293,8 +294,8 @@ export function UserProfile360({ userId }: { userId: string }) {
 
           <div className="flex flex-wrap items-center gap-2 no-print">
             {canEditKyc && (
-              <Button size="sm" variant="success" onClick={() => { setTab("assets"); setKycUploadOpen(true); }}>
-                <Upload size={13} /> Upload KYC
+              <Button size="sm" variant="success" onClick={() => setTab("documents")}>
+                <Upload size={13} /> Complete KYC &amp; Docs
               </Button>
             )}
             <Button size="sm" variant="secondary" onClick={() => window.print()}>
@@ -386,10 +387,13 @@ export function UserProfile360({ userId }: { userId: string }) {
           { id: "sales", label: `Sales & Field (${data.sales?.leads.length ?? 0})` },
           { id: "earnings", label: `Earnings & Referrals (${data.earnings.length})` },
           { id: "hrm", label: `Attendance & Payslips (${data.hrm?.payslips.length ?? 0})` },
-          { id: "assets", label: `Assets, KYC & ID (${data.hrm?.assets.length ?? 0})` },
+          { id: "documents", label: `Documents & KYC (${(data.hrm?.documents.length ?? 0) + (emp?.idCards?.length ?? 0)})` },
+          { id: "assets", label: `Assets & Reimb. (${data.hrm?.assets.length ?? 0})` },
           { id: "notes", label: `Notes (${data.notes?.length ?? 0})` },
         ]}
       />
+
+      {tab === "documents" && <UserKycDocumentsPanel userId={userId} />}
 
       {tab === "overview" && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">

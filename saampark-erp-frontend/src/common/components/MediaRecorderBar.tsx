@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Mic, Monitor, Pause, Play, Square, Trash2, Video } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "./ui/button";
@@ -26,23 +26,23 @@ export function MediaRecorderBar({
   disabled?: boolean;
   compact?: boolean;
 }) {
-  const [mode, setMode] = React.useState<"voice" | "screen" | null>(null);
-  const [isPaused, setIsPaused] = React.useState(false);
-  const [elapsedSec, setElapsedSec] = React.useState(0);
-  const [includeMicOnScreen, setIncludeMicOnScreen] = React.useState(true);
-  const [bars, setBars] = React.useState<number[]>([20, 35, 25, 45, 30, 50, 28, 40, 22, 36]);
+  const [mode, setMode] = useState<"voice" | "screen" | null>(null);
+  const [isPaused, setIsPaused] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [includeMicOnScreen, setIncludeMicOnScreen] = useState(true);
+  const [bars, setBars] = useState<number[]>([20, 35, 25, 45, 30, 50, 28, 40, 22, 36]);
 
-  const recorderRef = React.useRef<MediaRecorder | null>(null);
-  const streamsRef = React.useRef<MediaStream[]>([]);
-  const chunksRef = React.useRef<Blob[]>([]);
-  const discardRef = React.useRef(false);
-  const elapsedRef = React.useRef(0);
-  const timerRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
-  const previewVideoRef = React.useRef<HTMLVideoElement | null>(null);
-  const audioCtxRef = React.useRef<AudioContext | null>(null);
-  const rafRef = React.useRef<number | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamsRef = useRef<MediaStream[]>([]);
+  const chunksRef = useRef<Blob[]>([]);
+  const discardRef = useRef(false);
+  const elapsedRef = useRef(0);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const previewVideoRef = useRef<HTMLVideoElement | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const rafRef = useRef<number | null>(null);
 
-  const cleanupStreams = React.useCallback(() => {
+  const cleanupStreams = useCallback(() => {
     if (timerRef.current) {
       clearInterval(timerRef.current);
       timerRef.current = null;
@@ -64,7 +64,7 @@ export function MediaRecorderBar({
     }
   }, []);
 
-  React.useEffect(() => {
+  useEffect(() => {
     return () => {
       discardRef.current = true;
       if (recorderRef.current && recorderRef.current.state !== "inactive") {

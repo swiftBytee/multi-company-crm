@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useState } from "react";
 import { Plus } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/common/components/ui/button";
@@ -18,7 +18,7 @@ export function ClientsIndex() {
   const { data = [], isLoading } = useClients(activeBranchId);
   const deleteMut = useDeleteClient();
 
-  const [formState, setFormState] = React.useState<{
+  const [formState, setFormState] = useState<{
     visible: boolean;
     mode: OperationMode;
     record: ClientRecord | null;

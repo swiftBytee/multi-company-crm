@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Eye, Plus, Printer, Receipt, Save, Search, Upload } from "lucide-react";
 import { toast } from "sonner";
@@ -179,11 +179,11 @@ function profileToDraft(p: BillingProfileFull): ProfileDraft {
 
 export function BillingStudioTab() {
   const qc = useQueryClient();
-  const [selectedId, setSelectedId] = React.useState<string>("");
-  const [studioTab, setStudioTab] = React.useState("identity");
-  const [previewMode, setPreviewMode] = React.useState<"GST" | "NON_GST">("GST");
-  const [draft, setDraft] = React.useState<ProfileDraft>(() => makeEmptyDraft());
-  const [lookingUpPin, setLookingUpPin] = React.useState(false);
+  const [selectedId, setSelectedId] = useState<string>("");
+  const [studioTab, setStudioTab] = useState("identity");
+  const [previewMode, setPreviewMode] = useState<"GST" | "NON_GST">("GST");
+  const [draft, setDraft] = useState<ProfileDraft>(() => makeEmptyDraft());
+  const [lookingUpPin, setLookingUpPin] = useState(false);
 
   const { data: profiles = [], isLoading } = useQuery({
     queryKey: ["settings-billing"],
@@ -196,7 +196,7 @@ export function BillingStudioTab() {
   });
 
   // Select default profile on first load
-  React.useEffect(() => {
+  useEffect(() => {
     if (profiles.length > 0 && !selectedId && !draft.id) {
       const first = profiles.find((p) => p.isDefault) ?? profiles[0];
       setSelectedId(first.id);
@@ -306,7 +306,7 @@ export function BillingStudioTab() {
   };
 
   // Build live sample InvoiceRecord reflecting every unsaved edit in real time!
-  const previewInvoice = React.useMemo<InvoiceRecord>(() => {
+  const previewInvoice = useMemo<InvoiceRecord>(() => {
     const isGst = previewMode === "GST";
     const sub = 15000;
     const tax = isGst ? 2700 : 0;

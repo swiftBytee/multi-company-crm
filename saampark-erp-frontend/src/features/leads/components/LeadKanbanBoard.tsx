@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { Fragment, useState, type ComponentType } from "react";
 import {
   ArrowDown,
   ArrowRight,
@@ -50,7 +50,7 @@ const KANBAN_COLUMNS: Array<{ id: string; label: string; headerBg: string; count
   { id: "LOST", label: "Lost", headerBg: "bg-rose-50/90 dark:bg-rose-950/35 text-rose-900 dark:text-rose-200", countBg: "bg-rose-200/80 text-rose-800 dark:bg-rose-800 dark:text-rose-100", topBorder: "border-t-rose-500" },
 ];
 
-const STAGE_ICON_META: Record<string, { icon: React.ComponentType<{ size?: number }>; cls: string; label: string }> = {
+const STAGE_ICON_META: Record<string, { icon: ComponentType<{ size?: number }>; cls: string; label: string }> = {
   NEW: { icon: Sparkles, cls: "bg-sky-100 text-sky-700 border-sky-200", label: "New" },
   CONTACTED: { icon: PhoneCall, cls: "bg-cyan-100 text-cyan-700 border-cyan-200", label: "Contacted" },
   QUALIFIED: { icon: CheckCircle2, cls: "bg-teal-100 text-teal-700 border-teal-200", label: "Qualified" },
@@ -63,7 +63,7 @@ const STAGE_ICON_META: Record<string, { icon: React.ComponentType<{ size?: numbe
   LOST: { icon: XCircle, cls: "bg-rose-100 text-rose-700 border-rose-200", label: "Lost" },
 };
 
-const SPECIAL_HIGHLIGHT_STAGES: Array<{ id: string; label: string; cls: string; icon: React.ComponentType<{ size?: number }> }> = [
+const SPECIAL_HIGHLIGHT_STAGES: Array<{ id: string; label: string; cls: string; icon: ComponentType<{ size?: number }> }> = [
   { id: "STORE_VISIT", label: "Store Visit", cls: "bg-amber-100 text-amber-800 border-amber-300", icon: Store },
   { id: "OFFICE_VISIT", label: "Office Visit", cls: "bg-orange-100 text-orange-800 border-orange-300", icon: Building2 },
   { id: "PROPOSAL_SENT", label: "Proposal Sent", cls: "bg-blue-100 text-blue-800 border-blue-300", icon: FileText },
@@ -101,9 +101,9 @@ export function LeadKanbanBoard({
   const unlockMut = useUnlockLead();
   const lockMut = useLockLead();
 
-  const [draggedId, setDraggedId] = React.useState<string | null>(null);
-  const [overStage, setOverStage] = React.useState<string | null>(null);
-  const [flowLead, setFlowLead] = React.useState<LeadRecord | null>(null);
+  const [draggedId, setDraggedId] = useState<string | null>(null);
+  const [overStage, setOverStage] = useState<string | null>(null);
+  const [flowLead, setFlowLead] = useState<LeadRecord | null>(null);
 
   const handleDrop = async (targetStage: string) => {
     setOverStage(null);
@@ -293,7 +293,7 @@ export function LeadKanbanBoard({
                               const meta = STAGE_ICON_META[st] ?? STAGE_ICON_META.NEW;
                               const Icon = meta.icon;
                               return (
-                                <React.Fragment key={`${l.id}-vic-${idx}`}>
+                                <Fragment key={`${l.id}-vic-${idx}`}>
                                   {idx > 0 && <ArrowDown size={8} className="text-muted-foreground" />}
                                   <span
                                     className={`w-5 h-5 rounded-full border flex items-center justify-center ${meta.cls}`}
@@ -301,7 +301,7 @@ export function LeadKanbanBoard({
                                   >
                                     <Icon size={10} />
                                   </span>
-                                </React.Fragment>
+                                </Fragment>
                               );
                             })}
                             {historySteps.length > 4 && (

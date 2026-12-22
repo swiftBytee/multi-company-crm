@@ -1,8 +1,9 @@
 "use client";
 
-import * as React from "react";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, ExternalLink, Play, Plus, Receipt } from "lucide-react";
+import Link from "next/link";
+import { AlertTriangle, CheckCircle2, ExternalLink, Play, Plus, Receipt } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient } from "@/common/utility/apiClient";
 import { AppPopup } from "@/common/components/AppPopup";
@@ -24,6 +25,9 @@ interface PayrollRunRow {
   status: string;
   branch?: { name: string } | null;
   _count: { payslips: number };
+  kycPayoutPolicy?: "SOFT_WARNING" | "HARD_BLOCK";
+  unverifiedKycCount?: number;
+  unverifiedEmployees?: string[];
 }
 interface PayslipRow {
   id: string;
@@ -43,15 +47,15 @@ export function PayrollIndex() {
   const qc = useQueryClient();
   const activeBranchId = useTenantStore((s) => s.activeBranchId);
   const now = new Date();
-  const [month, setMonth] = React.useState(now.getMonth() + 1);
-  const [year, setYear] = React.useState(now.getFullYear());
-  const [structOpen, setStructOpen] = React.useState(false);
-  const [empId, setEmpId] = React.useState("");
-  const [basic, setBasic] = React.useState(18000);
-  const [hra, setHra] = React.useState(7200);
-  const [pf, setPf] = React.useState(1800);
-  const [pt, setPt] = React.useState(150);
-  const [slipRunId, setSlipRunId] = React.useState<string | null>(null);
+  const [month, setMonth] = useState(now.getMonth() + 1);
+  const [year, setYear] = useState(now.getFullYear());
+  const [structOpen, setStructOpen] = useState(false);
+  const [empId, setEmpId] = useState("");
+  const [basic, setBasic] = useState(18000);
+  const [hra, setHra] = useState(7200);
+  const [pf, setPf] = useState(1800);
+  const [pt, setPt] = useState(150);
+  const [slipRunId, setSlipRunId] = useState<string | null>(null);
 
   const { data: runs = [], isLoading: loadingRuns } = useQuery({
     queryKey: ["hr-payroll-runs"],
@@ -116,6 +120,19 @@ export function PayrollIndex() {
           <Button size="sm" onClick={() => runMut.mutate()} isLoading={runMut.isPending}><Play size={13} /> Run Payroll</Button>
         </div>
       </div>
+
+      {runs.some((r) => r.status !== "DISBURSED" && (r.unverifiedKycCount ?? 0) > 0) && (
+        <div className="p-3 rounded-sm border border-amber-300 bg-amber-50/80 dark:bg-amber-950/30 text-xs flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200 font-semibold">
+            <AlertTriangle size={15} className="shrink-0 text-amber-600" />
+            <span>
+              Unverified KYC Alert ({runs[0]?.kycPayoutPolicy === "SOFT_WARNING" ? "Soft Warning" : "Hard Block Active"}):{" "}
+              {runs.filter((r) => r.status !== "DISBURSED").reduce((s, r) => s + (r.unverifiedKycCount ?? 0), 0)} payslip(s) belong to staff whose KYC is not verified yet.
+            </span>
+          </div>
+          <Link href="/kyc-verification"><Button size="sm" variant="secondary">Open KYC Verification Queue</Button></Link>
+        </div>
+      )}
 
       <div className="card-3d overflow-x-auto">
         <table className="w-full text-xs">

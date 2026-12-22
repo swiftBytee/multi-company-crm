@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTheme } from "next-themes";
@@ -43,16 +43,16 @@ export function Topbar() {
     hasFullAccessToBranch,
     clearSession,
   } = useTenantStore();
-  const [mounted, setMounted] = React.useState(false);
-  const [searchOpen, setSearchOpen] = React.useState(false);
-  const [notifOpen, setNotifOpen] = React.useState(false);
-  const notifRef = React.useRef<HTMLDivElement>(null);
+  const [mounted, setMounted] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const notifRef = useRef<HTMLDivElement>(null);
 
-  React.useEffect(() => setMounted(true), []);
+  useEffect(() => setMounted(true), []);
 
   useKeyboardShortcuts({ [SHORTCUTS.SEARCH]: () => setSearchOpen((v) => !v) }, Boolean(token));
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (!notifOpen) return;
     const onDoc = (e: MouseEvent) => {
       if (notifRef.current && !notifRef.current.contains(e.target as Node)) setNotifOpen(false);
@@ -70,7 +70,7 @@ export function Topbar() {
   const restricted = isBranchRestricted();
 
   // Auto-snap restricted users to a valid permitted branch/sub-branch if their cached context is empty or revoked
-  React.useEffect(() => {
+  useEffect(() => {
     if (!restricted || branches.length === 0) return;
     const matchBranch = branches.find((b) => b.id === activeBranchId) ?? branches[0];
     const allowAllSubs = hasFullAccessToBranch(matchBranch.id);

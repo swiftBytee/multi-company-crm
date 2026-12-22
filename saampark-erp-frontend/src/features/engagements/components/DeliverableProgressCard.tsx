@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import {
   CheckCircle2,
   Clock,
@@ -107,7 +107,7 @@ export function DeliverableProgressCard({
   users: UserOpt[];
   teams: TeamOpt[];
   cycleVerified?: boolean;
-  contextBadge?: React.ReactNode;
+  contextBadge?: ReactNode;
 }) {
   const confirm = useConfirm();
   const currentUser = useTenantStore((s) => s.user);
@@ -117,29 +117,29 @@ export function DeliverableProgressCard({
   const updateMut = useUpdateDeliverable();
   const deleteDelMut = useDeleteDeliverable();
 
-  const [showLogComposer, setShowLogComposer] = React.useState(false);
-  const [showAssignRow, setShowAssignRow] = React.useState(false);
-  const [showEditRow, setShowEditRow] = React.useState(false);
+  const [showLogComposer, setShowLogComposer] = useState(false);
+  const [showAssignRow, setShowAssignRow] = useState(false);
+  const [showEditRow, setShowEditRow] = useState(false);
 
   // Progress log fields
-  const [qtyAdded, setQtyAdded] = React.useState(1);
-  const [proofUrl, setProofUrl] = React.useState("");
-  const [minutes, setMinutes] = React.useState("");
-  const [remarks, setRemarks] = React.useState("");
-  const [proofFiles, setProofFiles] = React.useState<File[]>([]);
+  const [qtyAdded, setQtyAdded] = useState(1);
+  const [proofUrl, setProofUrl] = useState("");
+  const [minutes, setMinutes] = useState("");
+  const [remarks, setRemarks] = useState("");
+  const [proofFiles, setProofFiles] = useState<File[]>([]);
 
   // Assign fields
-  const [selUserId, setSelUserId] = React.useState(deliverable.assignedToUserId ?? "");
-  const [selTeamId, setSelTeamId] = React.useState(deliverable.assignedTeamId ?? "");
+  const [selUserId, setSelUserId] = useState(deliverable.assignedToUserId ?? "");
+  const [selTeamId, setSelTeamId] = useState(deliverable.assignedTeamId ?? "");
 
   // Admin edit commitment fields
-  const [editTitle, setEditTitle] = React.useState(deliverable.title);
-  const [editTarget, setEditTarget] = React.useState(deliverable.targetCount);
-  const [editUnit, setEditUnit] = React.useState(deliverable.unitLabel);
-  const [editDue, setEditDue] = React.useState(deliverable.dueDate ? String(deliverable.dueDate).slice(0, 10) : "");
-  const [editInstr, setEditInstr] = React.useState(deliverable.instructions ?? "");
+  const [editTitle, setEditTitle] = useState(deliverable.title);
+  const [editTarget, setEditTarget] = useState(deliverable.targetCount);
+  const [editUnit, setEditUnit] = useState(deliverable.unitLabel);
+  const [editDue, setEditDue] = useState(deliverable.dueDate ? String(deliverable.dueDate).slice(0, 10) : "");
+  const [editInstr, setEditInstr] = useState(deliverable.instructions ?? "");
 
-  React.useEffect(() => {
+  useEffect(() => {
     setSelUserId(deliverable.assignedToUserId ?? "");
     setSelTeamId(deliverable.assignedTeamId ?? "");
     setEditTitle(deliverable.title);
@@ -153,7 +153,7 @@ export function DeliverableProgressCard({
   const isComplete = deliverable.completedCount >= deliverable.targetCount && deliverable.status === "COMPLETED";
   const remaining = Math.max(0, deliverable.targetCount - deliverable.completedCount);
 
-  const handleLogSubmit = async (e: React.FormEvent) => {
+  const handleLogSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (qtyAdded < 1) return toast.error("Quantity must be at least 1");
     try {

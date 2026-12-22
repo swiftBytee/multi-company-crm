@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useFieldArray, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
@@ -52,16 +52,16 @@ export function InvoiceForm({
   onClose: () => void;
   prefill?: InvoicePrefill | null;
 }) {
-  const formRef = React.useRef<HTMLFormElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
   const activeBranchId = useTenantStore((s) => s.activeBranchId);
   const activeSubBranchId = useTenantStore((s) => s.activeSubBranchId);
   const createMut = useCreateInvoice();
   const updateMut = useUpdateInvoice();
   const isEditing = Boolean(editId);
   const { data: editDetail, isLoading: loadingEdit } = useInvoiceById(visible && editId ? editId : null);
-  const appliedPrefillRef = React.useRef(false);
-  const initializedOpenRef = React.useRef(false);
-  const hydratedEditIdRef = React.useRef<string | null>(null);
+  const appliedPrefillRef = useRef(false);
+  const initializedOpenRef = useRef(false);
+  const hydratedEditIdRef = useRef<string | null>(null);
 
   const { data: branches = [] } = useQuery({
     queryKey: ["topbar-branches"],
@@ -109,8 +109,8 @@ export function InvoiceForm({
     enabled: visible,
     queryFn: async () => (await apiClient.get<Array<{ id: string; name: string }>>("/api/rbac/teams")).data,
   });
-  const [advSplitAmt, setAdvSplitAmt] = React.useState<string>("");
-  const [remMonthsCount, setRemMonthsCount] = React.useState<string>("");
+  const [advSplitAmt, setAdvSplitAmt] = useState<string>("");
+  const [remMonthsCount, setRemMonthsCount] = useState<string>("");
 
   const { control, register, handleSubmit, reset, watch, setValue } = useForm<InvoiceFormValues>({
     resolver: zodResolver(invoiceSchema),
@@ -148,7 +148,7 @@ export function InvoiceForm({
 
   const { data: sources } = useBillableSources(visible ? clientId : null);
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (!visible) {
       initializedOpenRef.current = false;
       appliedPrefillRef.current = false;
@@ -173,7 +173,7 @@ export function InvoiceForm({
   }, [visible, isEditing, activeBranchId, activeSubBranchId, branches, profiles, prefill, reset]);
 
   // Hydrate ALL invoice fields when opening in Full Edit Mode (only before payment!)
-  React.useEffect(() => {
+  useEffect(() => {
     if (!visible || !editId || !editDetail) return;
     if (hydratedEditIdRef.current === editDetail.id) return;
     hydratedEditIdRef.current = editDetail.id;
@@ -255,7 +255,7 @@ export function InvoiceForm({
     });
   }, [visible, editId, editDetail, categories, reset]);
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (!visible || isEditing) return;
     if (!watch("branchId") && (activeBranchId || branches[0]?.id)) {
       setValue("branchId", activeBranchId || branches[0].id);
@@ -265,7 +265,7 @@ export function InvoiceForm({
     }
   }, [visible, isEditing, activeBranchId, branches, profiles, watch, setValue]);
 
-  const applyProject = React.useCallback(
+  const applyProject = useCallback(
     (pid: string) => {
       const proj = sources?.projects.find((p) => p.id === pid);
       if (!proj) return;
@@ -293,7 +293,7 @@ export function InvoiceForm({
     [sources, setValue, replace, billingType]
   );
 
-  const applyEngagement = React.useCallback(
+  const applyEngagement = useCallback(
     (eid: string) => {
       const eng = sources?.engagements.find((e) => e.id === eid);
       if (!eng) return;
@@ -338,7 +338,7 @@ export function InvoiceForm({
     [sources, setValue, replace]
   );
 
-  const applyQuotation = React.useCallback(
+  const applyQuotation = useCallback(
     (qid: string) => {
       const q = sources?.quotations.find((x) => x.id === qid);
       if (!q) return;
@@ -364,7 +364,7 @@ export function InvoiceForm({
     [sources, setValue, replace]
   );
 
-  const applyLegalRecord = React.useCallback(
+  const applyLegalRecord = useCallback(
     (lid: string) => {
       const rec = sources?.legalRecords.find((l) => l.id === lid);
       if (!rec) return;
@@ -406,7 +406,7 @@ export function InvoiceForm({
     [sources, setValue, replace, billingType]
   );
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (!visible || !sources || !prefill || appliedPrefillRef.current) return;
     appliedPrefillRef.current = true;
     if (prefill.projectId) applyProject(prefill.projectId);

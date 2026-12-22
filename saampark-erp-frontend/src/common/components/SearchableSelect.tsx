@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, Search, X } from "lucide-react";
 import { cn } from "@/common/utility/cn";
@@ -48,22 +48,22 @@ export function SearchableSelect({
   hasError = false,
   className,
 }: SearchableSelectProps) {
-  const [open, setOpen] = React.useState(false);
-  const [query, setQuery] = React.useState("");
-  const [menuPos, setMenuPos] = React.useState<MenuPos | null>(null);
-  const [portalEl, setPortalEl] = React.useState<HTMLElement | null>(null);
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [menuPos, setMenuPos] = useState<MenuPos | null>(null);
+  const [portalEl, setPortalEl] = useState<HTMLElement | null>(null);
 
-  const containerRef = React.useRef<HTMLDivElement>(null);
-  const triggerRef = React.useRef<HTMLButtonElement>(null);
-  const menuRef = React.useRef<HTMLDivElement>(null);
-  const inputRef = React.useRef<HTMLInputElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
 
-  const selected = React.useMemo(
+  const selected = useMemo(
     () => options.find((o) => o.value === value) ?? null,
     [options, value]
   );
 
-  const filtered = React.useMemo(() => {
+  const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return options;
     return options.filter((o) => {
@@ -72,7 +72,7 @@ export function SearchableSelect({
     });
   }, [options, query]);
 
-  const computePosition = React.useCallback(() => {
+  const computePosition = useCallback(() => {
     const trigger = triggerRef.current;
     if (!trigger) return;
 
@@ -114,7 +114,7 @@ export function SearchableSelect({
     }
   }, []);
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (!open) return;
     computePosition();
     const raf = requestAnimationFrame(() => inputRef.current?.focus());

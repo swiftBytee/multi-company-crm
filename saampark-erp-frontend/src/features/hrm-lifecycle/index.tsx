@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Briefcase, Check, Megaphone, Plus, RotateCcw, ShieldAlert, Upload, UserCheck } from "lucide-react";
 import { toast } from "sonner";
@@ -19,7 +19,7 @@ import { useTenantStore } from "@/store/useTenantStore";
 export function HrmLifecycleIndex() {
   const qc = useQueryClient();
   const activeBranchId = useTenantStore((s) => s.activeBranchId);
-  const [tab, setTab] = React.useState("assets");
+  const [tab, setTab] = useState("assets");
 
   const { data: employees = [] } = useQuery({ queryKey: ["hr-employees"], queryFn: async () => (await apiClient.get<Array<{ id: string; employeeCode: string; user: { fullName: string } }>>("/api/hr/employees")).data });
   const { data: branches = [] } = useQuery({ queryKey: ["topbar-branches"], queryFn: async () => (await apiClient.get<Array<{ id: string; name: string }>>("/api/org/branches")).data });
@@ -37,48 +37,48 @@ export function HrmLifecycleIndex() {
   const { data: rules = [] } = useQuery({ queryKey: ["lc-stat-rules"], queryFn: async () => (await apiClient.get<Array<{ id: string; financialYear: string; ruleType: string; isActive: boolean }>>("/api/hrm-lifecycle/statutory/rules")).data });
 
   // Modals state
-  const [assetOpen, setAssetOpen] = React.useState(false);
-  const [aName, setAName] = React.useState("");
-  const [aCat, setACat] = React.useState("LAPTOP");
-  const [allocAssetId, setAllocAssetId] = React.useState<string | null>(null);
-  const [allocEmpId, setAllocEmpId] = React.useState("");
-  const [returnAllocId, setReturnAllocId] = React.useState<string | null>(null);
-  const [returnDamage, setReturnDamage] = React.useState(0);
-  const [returnCond, setReturnCond] = React.useState("GOOD");
+  const [assetOpen, setAssetOpen] = useState(false);
+  const [aName, setAName] = useState("");
+  const [aCat, setACat] = useState("LAPTOP");
+  const [allocAssetId, setAllocAssetId] = useState<string | null>(null);
+  const [allocEmpId, setAllocEmpId] = useState("");
+  const [returnAllocId, setReturnAllocId] = useState<string | null>(null);
+  const [returnDamage, setReturnDamage] = useState(0);
+  const [returnCond, setReturnCond] = useState("GOOD");
 
-  const [resigOpen, setResigOpen] = React.useState(false);
-  const [rEmpId, setREmpId] = React.useState("");
-  const [rLwd, setRLwd] = React.useState(new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10));
+  const [resigOpen, setResigOpen] = useState(false);
+  const [rEmpId, setREmpId] = useState("");
+  const [rLwd, setRLwd] = useState(new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10));
 
-  const [reimbOpen, setReimbOpen] = React.useState(false);
-  const [rbCatId, setRbCatId] = React.useState("");
-  const [rbTitle, setRbTitle] = React.useState("");
-  const [rbAmt, setRbAmt] = React.useState(500);
+  const [reimbOpen, setReimbOpen] = useState(false);
+  const [rbCatId, setRbCatId] = useState("");
+  const [rbTitle, setRbTitle] = useState("");
+  const [rbAmt, setRbAmt] = useState(500);
 
-  const [kycOpen, setKycOpen] = React.useState(false);
-  const [kEmpId, setKEmpId] = React.useState("");
-  const [kType, setKType] = React.useState("PAN");
-  const [kTitle, setKTitle] = React.useState("PAN Card");
-  const [kFile, setKFile] = React.useState<File | null>(null);
+  const [kycOpen, setKycOpen] = useState(false);
+  const [kEmpId, setKEmpId] = useState("");
+  const [kType, setKType] = useState("PAN");
+  const [kTitle, setKTitle] = useState("PAN Card");
+  const [kFile, setKFile] = useState<File | null>(null);
 
-  const [polOpen, setPolOpen] = React.useState(false);
-  const [polCode, setPolCode] = React.useState("POL-2026-01");
-  const [polTitle, setPolTitle] = React.useState("");
+  const [polOpen, setPolOpen] = useState(false);
+  const [polCode, setPolCode] = useState("POL-2026-01");
+  const [polTitle, setPolTitle] = useState("");
 
-  const [annTitle, setAnnTitle] = React.useState("");
-  const [annMsg, setAnnMsg] = React.useState("");
-  const [appTitle, setAppTitle] = React.useState("");
-  const [warnEmpId, setWarnEmpId] = React.useState("");
-  const [warnSubj, setWarnSubj] = React.useState("");
-  const [warnSev, setWarnSev] = React.useState("VERBAL");
+  const [annTitle, setAnnTitle] = useState("");
+  const [annMsg, setAnnMsg] = useState("");
+  const [appTitle, setAppTitle] = useState("");
+  const [warnEmpId, setWarnEmpId] = useState("");
+  const [warnSubj, setWarnSubj] = useState("");
+  const [warnSev, setWarnSev] = useState("VERBAL");
 
-  const [jobOpen, setJobOpen] = React.useState(false);
-  const [jTitle, setJTitle] = React.useState("");
-  const [candOpen, setCandOpen] = React.useState(false);
-  const [cJobId, setCJobId] = React.useState("");
-  const [cName, setCName] = React.useState("");
-  const [cEmail, setCEmail] = React.useState("");
-  const [cPhone, setCPhone] = React.useState("");
+  const [jobOpen, setJobOpen] = useState(false);
+  const [jTitle, setJTitle] = useState("");
+  const [candOpen, setCandOpen] = useState(false);
+  const [cJobId, setCJobId] = useState("");
+  const [cName, setCName] = useState("");
+  const [cEmail, setCEmail] = useState("");
+  const [cPhone, setCPhone] = useState("");
 
   const empOptions = employees.map((e) => ({ value: e.id, label: e.user.fullName, badge: e.employeeCode }));
 

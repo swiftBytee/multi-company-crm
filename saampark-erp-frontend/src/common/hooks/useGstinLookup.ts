@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useCallback, useState } from "react";
 import { apiClient } from "@/common/utility/apiClient";
 
 export interface GstinLookupResult {
@@ -26,9 +26,9 @@ export interface GstinLookupResult {
 }
 
 export function useGstinLookup() {
-  const [loading, setLoading] = React.useState(false);
+  const [loading, setLoading] = useState(false);
 
-  const lookup = React.useCallback(async (rawGstin: string): Promise<GstinLookupResult | null> => {
+  const lookup = useCallback(async (rawGstin: string): Promise<GstinLookupResult | null> => {
     const clean = rawGstin.trim().toUpperCase();
     if (clean.length !== 15) return null;
     setLoading(true);

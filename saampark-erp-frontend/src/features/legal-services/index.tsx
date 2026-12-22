@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
@@ -53,7 +53,7 @@ export function LegalServicesIndex() {
   const perm = useModulePermission("LEGAL_SERVICES");
   const activeBranchId = useTenantStore((s) => s.activeBranchId);
   const activeSubBranchId = useTenantStore((s) => s.activeSubBranchId);
-  const [filterTab, setFilterTab] = React.useState("ALL");
+  const [filterTab, setFilterTab] = useState("ALL");
 
   const activeFinancialYear = useTenantStore((s) => s.activeFinancialYear);
   const { data: records = [], isLoading } = useQuery({ queryKey: ["erp-legal", activeFinancialYear], queryFn: async () => (await apiClient.get<LegalRecord[]>("/api/legal-services/records", { financialYear: activeFinancialYear !== "ALL" ? activeFinancialYear : undefined })).data });
@@ -66,24 +66,24 @@ export function LegalServicesIndex() {
   });
   const { data: users = [] } = useQuery({ queryKey: ["rbac-users"], queryFn: async () => (await apiClient.get<Array<{ id: string; fullName: string }>>("/api/rbac/users")).data });
 
-  const [createOpen, setCreateOpen] = React.useState(false);
-  const [clientId, setClientId] = React.useState("");
-  const [branchId, setBranchId] = React.useState("");
-  const [subBranchId, setSubBranchId] = React.useState("");
-  const [categoryId, setCategoryId] = React.useState("");
-  const [title, setTitle] = React.useState("");
-  const [regNo, setRegNo] = React.useState("");
-  const [dueDate, setDueDate] = React.useState(new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10));
-  const [freq, setFreq] = React.useState("YEARLY");
-  const [assignedTo, setAssignedTo] = React.useState("");
+  const [createOpen, setCreateOpen] = useState(false);
+  const [clientId, setClientId] = useState("");
+  const [branchId, setBranchId] = useState("");
+  const [subBranchId, setSubBranchId] = useState("");
+  const [categoryId, setCategoryId] = useState("");
+  const [title, setTitle] = useState("");
+  const [regNo, setRegNo] = useState("");
+  const [dueDate, setDueDate] = useState(new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10));
+  const [freq, setFreq] = useState("YEARLY");
+  const [assignedTo, setAssignedTo] = useState("");
 
-  const [renewTarget, setRenewTarget] = React.useState<LegalRecord | null>(null);
-  const [ackNo, setAckNo] = React.useState("");
-  const [govtFee, setGovtFee] = React.useState(0);
-  const [serviceFee, setServiceFee] = React.useState(2500);
-  const [newExpiry, setNewExpiry] = React.useState("");
-  const [renewFile, setRenewFile] = React.useState<File | null>(null);
-  const [editLegal, setEditLegal] = React.useState<{ id: string; title: string; registrationOrFileNo: string; dueOrExpiryDate: string; assignedToUserId: string } | null>(null);
+  const [renewTarget, setRenewTarget] = useState<LegalRecord | null>(null);
+  const [ackNo, setAckNo] = useState("");
+  const [govtFee, setGovtFee] = useState(0);
+  const [serviceFee, setServiceFee] = useState(2500);
+  const [newExpiry, setNewExpiry] = useState("");
+  const [renewFile, setRenewFile] = useState<File | null>(null);
+  const [editLegal, setEditLegal] = useState<{ id: string; title: string; registrationOrFileNo: string; dueOrExpiryDate: string; assignedToUserId: string } | null>(null);
 
   const createMut = useMutation({
     mutationFn: async () =>
@@ -151,7 +151,7 @@ export function LegalServicesIndex() {
     onError: (e) => toast.error(e instanceof Error ? e.message : "Renew failed"),
   });
 
-  const enriched = React.useMemo(() => records.map((r) => {
+  const enriched = useMemo(() => records.map((r) => {
     const days = daysTo(r.dueOrExpiryDate);
     const closed = r.status === "FILED_COMPLETED" || r.status === "CANCELLED";
     return { ...r, days, isOverdue: !closed && days < 0, isDueSoon: !closed && days >= 0 && days <= 30 };
@@ -161,14 +161,14 @@ export function LegalServicesIndex() {
   const dueSoonCount = enriched.filter((r) => r.isDueSoon).length;
   const completedCount = enriched.filter((r) => r.status === "RENEWED" || r.status === "FILED_COMPLETED").length;
 
-  const filtered = React.useMemo(() => {
+  const filtered = useMemo(() => {
     if (filterTab === "OVERDUE") return enriched.filter((r) => r.isOverdue);
     if (filterTab === "DUE_SOON") return enriched.filter((r) => r.isDueSoon);
     if (filterTab === "DONE") return enriched.filter((r) => r.status === "RENEWED" || r.status === "FILED_COMPLETED");
     return enriched;
   }, [enriched, filterTab]);
 
-  const columns = React.useMemo<ColumnDef<(typeof enriched)[number]>[]>(
+  const columns = useMemo<ColumnDef<(typeof enriched)[number]>[]>(
     () => [
       {
         accessorKey: "title",

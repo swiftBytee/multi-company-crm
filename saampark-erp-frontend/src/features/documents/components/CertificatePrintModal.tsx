@@ -1,6 +1,5 @@
 "use client";
 
-import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Award, CheckCircle2, Copy, ExternalLink, Printer, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";

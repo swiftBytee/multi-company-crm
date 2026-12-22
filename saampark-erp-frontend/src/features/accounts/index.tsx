@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -85,11 +85,11 @@ export function AccountsIndex() {
   const qc = useQueryClient();
   const activeBranchId = useTenantStore((s) => s.activeBranchId);
   const activeFinancialYear = useTenantStore((s) => s.activeFinancialYear);
-  const [tab, setTab] = React.useState("accounts");
-  const [accOpen, setAccOpen] = React.useState(false);
-  const [expOpen, setExpOpen] = React.useState(false);
-  const [newCatName, setNewCatName] = React.useState("");
-  const [expBillFile, setExpBillFile] = React.useState<File | null>(null);
+  const [tab, setTab] = useState("accounts");
+  const [accOpen, setAccOpen] = useState(false);
+  const [expOpen, setExpOpen] = useState(false);
+  const [newCatName, setNewCatName] = useState("");
+  const [expBillFile, setExpBillFile] = useState<File | null>(null);
 
   const { data: branches = [] } = useQuery({
     queryKey: ["topbar-branches"],

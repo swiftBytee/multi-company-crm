@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useMemo } from "react";
 import { Copy, ExternalLink, Printer, Send } from "lucide-react";
 import { toast } from "sonner";
 import { AppPopup } from "@/common/components/AppPopup";
@@ -28,7 +28,7 @@ export function QuotationPreviewModal({ id, onClose }: { id: string | null; onCl
     toast.success("Public proposal link copied");
   };
 
-  const adapted = React.useMemo(() => {
+  const adapted = useMemo(() => {
     if (!q) return null;
     const raw = q as unknown as {
       billingProfile?: Partial<BillingProfileFull> | null;

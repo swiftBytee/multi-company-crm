@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useMemo } from "react";
 
 interface RoutePoint {
   lat: number;
@@ -25,7 +25,7 @@ export function LeafletRouteMap({
 }) {
   const cleanPoints = points.filter((p) => !p.isMock && Number.isFinite(p.lat) && Number.isFinite(p.lng));
 
-  const srcDoc = React.useMemo(() => {
+  const srcDoc = useMemo(() => {
     const payload = JSON.stringify({ cleanPoints, visits });
     return `<!DOCTYPE html>
 <html>

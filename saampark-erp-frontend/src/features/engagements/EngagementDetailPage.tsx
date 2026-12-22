@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -57,8 +57,8 @@ export function EngagementDetailPage({ engagementId }: { engagementId: string })
   const { user, activeRole, company } = useTenantStore();
   const isAdmin = Boolean(user?.isSuperAdmin) || activeRole?.slug === "super-admin" || activeRole?.slug === "admin";
 
-  const [mainTab, setMainTab] = React.useState("workboard");
-  const [boardView, setBoardView] = React.useState<"checklist" | "kanban" | "detailed">("checklist");
+  const [mainTab, setMainTab] = useState("workboard");
+  const [boardView, setBoardView] = useState<"checklist" | "kanban" | "detailed">("checklist");
 
   const { data: eng, isLoading, error } = useEngagementById(engagementId);
   const { data: taskMasters = [] } = useDeliverableTasks();
@@ -74,21 +74,21 @@ export function EngagementDetailPage({ engagementId }: { engagementId: string })
   const statusMut = useUpdateEngagementStatus();
   const renewMut = useRenewEngagement();
   const updateMetaMut = useUpdateDomainServerMeta();
-  const [renewCycleUnit, setRenewCycleUnit] = React.useState<"MONTHLY" | "QUARTERLY" | "HALF_YEARLY" | "YEARLY">("MONTHLY");
-  const [renewBillType, setRenewBillType] = React.useState<"GST" | "NON_GST">("GST");
-  const [editMetaOpen, setEditMetaOpen] = React.useState(false);
-  const [metaForm, setMetaForm] = React.useState({
+  const [renewCycleUnit, setRenewCycleUnit] = useState<"MONTHLY" | "QUARTERLY" | "HALF_YEARLY" | "YEARLY">("MONTHLY");
+  const [renewBillType, setRenewBillType] = useState<"GST" | "NON_GST">("GST");
+  const [editMetaOpen, setEditMetaOpen] = useState(false);
+  const [metaForm, setMetaForm] = useState({
     title: "", domainName: "", registrar: "", serverProvider: "", serverIpOrPanel: "",
     sslStatus: "", postFreeRenewalPrice: 0, renewalBillingCycle: "YEARLY" as "YEARLY" | "HALF_YEARLY" | "QUARTERLY" | "MONTHLY", notes: "",
   });
   const carryFwdMut = useCarryForwardDeliverable();
 
-  const [startModalOpen, setStartModalOpen] = React.useState(false);
-  const [newStartDt, setNewStartDt] = React.useState("");
-  const [renewOpen, setRenewOpen] = React.useState(false);
-  const [renewCycles, setRenewCycles] = React.useState(12);
-  const [renewPrice, setRenewPrice] = React.useState(0);
-  const [renewStart, setRenewStart] = React.useState("");
+  const [startModalOpen, setStartModalOpen] = useState(false);
+  const [newStartDt, setNewStartDt] = useState("");
+  const [renewOpen, setRenewOpen] = useState(false);
+  const [renewCycles, setRenewCycles] = useState(12);
+  const [renewPrice, setRenewPrice] = useState(0);
+  const [renewStart, setRenewStart] = useState("");
 
   const { data: users = [] } = useQuery({
     queryKey: ["rbac-users"], enabled: isAdmin,
@@ -99,26 +99,26 @@ export function EngagementDetailPage({ engagementId }: { engagementId: string })
     queryFn: async () => (await apiClient.get<Array<{ id: string; name: string }>>("/api/rbac/teams")).data,
   });
 
-  const [selectedCycleId, setSelectedCycleId] = React.useState<string>("");
-  const [bulkUserId, setBulkUserId] = React.useState("");
-  const [bulkTeamId, setBulkTeamId] = React.useState("");
-  const [verifyRemarks, setVerifyRemarks] = React.useState("");
+  const [selectedCycleId, setSelectedCycleId] = useState<string>("");
+  const [bulkUserId, setBulkUserId] = useState("");
+  const [bulkTeamId, setBulkTeamId] = useState("");
+  const [verifyRemarks, setVerifyRemarks] = useState("");
 
-  const [showAddCommit, setShowAddCommit] = React.useState(false);
-  const [newTaskMasterId, setNewTaskMasterId] = React.useState("");
-  const [newTitle, setNewTitle] = React.useState("");
-  const [newTarget, setNewTarget] = React.useState(3);
-  const [newUnit, setNewUnit] = React.useState("Nos");
-  const [newAssigneeId, setNewAssigneeId] = React.useState("");
-  const [newScope, setNewScope] = React.useState<"SINGLE_CYCLE" | "ALL_UNVERIFIED_CYCLES">("ALL_UNVERIFIED_CYCLES");
-  const [newInstr, setNewInstr] = React.useState("");
+  const [showAddCommit, setShowAddCommit] = useState(false);
+  const [newTaskMasterId, setNewTaskMasterId] = useState("");
+  const [newTitle, setNewTitle] = useState("");
+  const [newTarget, setNewTarget] = useState(3);
+  const [newUnit, setNewUnit] = useState("Nos");
+  const [newAssigneeId, setNewAssigneeId] = useState("");
+  const [newScope, setNewScope] = useState<"SINGLE_CYCLE" | "ALL_UNVERIFIED_CYCLES">("ALL_UNVERIFIED_CYCLES");
+  const [newInstr, setNewInstr] = useState("");
 
-  const [lightboxUrl, setLightboxUrl] = React.useState<string | null>(null);
-  const [payTarget, setPayTarget] = React.useState<{ id: string; label: string; due: number } | null>(null);
-  const [payAmt, setPayAmt] = React.useState(0);
-  const [rollShortfall, setRollShortfall] = React.useState(true);
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [payTarget, setPayTarget] = useState<{ id: string; label: string; due: number } | null>(null);
+  const [payAmt, setPayAmt] = useState(0);
+  const [rollShortfall, setRollShortfall] = useState(true);
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (!eng?.serviceCycles?.length) return;
     if (!selectedCycleId || !eng.serviceCycles.some((c) => c.id === selectedCycleId)) {
       const active = eng.serviceCycles.find((c) => !c.commissionVerification?.isVerified) ?? eng.serviceCycles[0];
@@ -191,7 +191,7 @@ export function EngagementDetailPage({ engagementId }: { engagementId: string })
     } catch (err) { toast.error(err instanceof Error ? err.message : "Bulk assign failed"); }
   };
 
-  const handleAddCommitment = async (e: React.FormEvent) => {
+  const handleAddCommitment = async (e: FormEvent) => {
     e.preventDefault();
     if (newTitle.trim().length < 2) return toast.error("Enter a deliverable name");
     try {

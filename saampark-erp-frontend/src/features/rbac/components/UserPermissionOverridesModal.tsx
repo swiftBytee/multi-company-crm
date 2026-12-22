@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RotateCcw, Search, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
@@ -46,8 +46,8 @@ export function UserPermissionOverridesModal({
   onClose: () => void;
 }) {
   const qc = useQueryClient();
-  const [query, setQuery] = React.useState("");
-  const [rows, setRows] = React.useState<OverrideRow[]>([]);
+  const [query, setQuery] = useState("");
+  const [rows, setRows] = useState<OverrideRow[]>([]);
 
   const { data: savedOverrides = [], isLoading } = useQuery({
     queryKey: ["rbac-user-overrides", user?.id],
@@ -55,7 +55,7 @@ export function UserPermissionOverridesModal({
     queryFn: async () => (await apiClient.get<OverrideRow[]>(`/api/rbac/users/${user!.id}/permission-overrides`)).data,
   });
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (!user || modules.length === 0) return;
     const map = new Map(savedOverrides.map((o) => [o.moduleCode, o]));
     setRows(
@@ -85,7 +85,7 @@ export function UserPermissionOverridesModal({
   });
 
   const activeOverrideCount = rows.filter((r) => ACTIONS.some((a) => r[a.key] !== null)).length;
-  const filtered = React.useMemo(() => {
+  const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return rows;
     return rows.filter((r) => r.moduleCode.toLowerCase().replaceAll("_", " ").includes(q));

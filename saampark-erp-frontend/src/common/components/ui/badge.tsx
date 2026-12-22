@@ -1,4 +1,4 @@
-import * as React from "react";
+import type { ReactNode } from "react";
 import { cn } from "@/common/utility/cn";
 
 export type BadgeTone = "emerald" | "blue" | "amber" | "rose" | "purple" | "slate";
@@ -19,7 +19,7 @@ export function Badge({
 }: {
   tone?: BadgeTone;
   className?: string;
-  children: React.ReactNode;
+  children: ReactNode;
 }) {
   return (
     <span

@@ -1,4 +1,4 @@
-import * as React from "react";
+import type { ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@/common/utility/cn";
 import { Badge, type BadgeTone } from "./ui/badge";
@@ -23,8 +23,8 @@ export function KpiCard({
   subtext?: string;
   badgeText?: string;
   badgeTone?: BadgeTone;
-  topChip?: React.ReactNode;
-  footerNode?: React.ReactNode;
+  topChip?: ReactNode;
+  footerNode?: ReactNode;
 }) {
   return (
     <div className="card-3d p-4 sm:p-5 flex items-center justify-between gap-4 group relative overflow-hidden">

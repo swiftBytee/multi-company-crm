@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useEffect, useState } from "react";
 import { ArrowRight, CheckCircle2, Lock, MailCheck, Unlock, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { AppPopup } from "@/common/components/AppPopup";
@@ -39,13 +39,13 @@ export function LeadStageModal({
   const reqUnlockMut = useRequestUnlockLead();
   const convertMut = useConvertLead();
 
-  const [toStatus, setToStatus] = React.useState("");
-  const [remarks, setRemarks] = React.useState("");
-  const [clientOtp, setClientOtp] = React.useState("");
-  const [unlockReason, setUnlockReason] = React.useState("");
-  const [otpSentTo, setOtpSentTo] = React.useState("");
+  const [toStatus, setToStatus] = useState("");
+  const [remarks, setRemarks] = useState("");
+  const [clientOtp, setClientOtp] = useState("");
+  const [unlockReason, setUnlockReason] = useState("");
+  const [otpSentTo, setOtpSentTo] = useState("");
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (lead) {
       setToStatus(lead.status);
       setRemarks("");

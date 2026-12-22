@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Filter, Kanban, List, Lock, Plus, RefreshCw, Search, X } from "lucide-react";
 import { toast } from "sonner";
@@ -26,13 +26,13 @@ export function LeadsIndex() {
   const activeBranchId = useTenantStore((s) => s.activeBranchId);
   const activeFinancialYear = useTenantStore((s) => s.activeFinancialYear);
 
-  const [viewMode, setViewMode] = React.useState<"list" | "kanban">("kanban");
-  const [lockFilter, setLockFilter] = React.useState("");
-  const [memberFilter, setMemberFilter] = React.useState("");
-  const [stageFilter, setStageFilter] = React.useState("");
-  const [sourceFilter, setSourceFilter] = React.useState("");
-  const [reminderFilter, setReminderFilter] = React.useState("");
-  const [kanbanSearch, setKanbanSearch] = React.useState("");
+  const [viewMode, setViewMode] = useState<"list" | "kanban">("kanban");
+  const [lockFilter, setLockFilter] = useState("");
+  const [memberFilter, setMemberFilter] = useState("");
+  const [stageFilter, setStageFilter] = useState("");
+  const [sourceFilter, setSourceFilter] = useState("");
+  const [reminderFilter, setReminderFilter] = useState("");
+  const [kanbanSearch, setKanbanSearch] = useState("");
 
   const { data = [], isLoading } = useLeads({
     branchId: activeBranchId,
@@ -44,14 +44,14 @@ export function LeadsIndex() {
   });
   const deleteMut = useDeleteLead();
 
-  const [formState, setFormState] = React.useState<{ visible: boolean; mode: OperationMode; record: LeadRecord | null }>({
+  const [formState, setFormState] = useState<{ visible: boolean; mode: OperationMode; record: LeadRecord | null }>({
     visible: false,
     mode: "Add",
     record: null,
   });
-  const [stageLeadId, setStageLeadId] = React.useState<string | null>(null);
+  const [stageLeadId, setStageLeadId] = useState<string | null>(null);
 
-  const filteredLeads = React.useMemo(() => {
+  const filteredLeads = useMemo(() => {
     const todayStr = new Date().toISOString().slice(0, 10);
     const q = kanbanSearch.trim().toLowerCase();
     return data.filter((l) => {

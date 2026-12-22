@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useEffect, useRef } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Crosshair } from "lucide-react";
@@ -27,7 +27,7 @@ export function BranchForm({
   record: BranchRecord | null;
   onClose: () => void;
 }) {
-  const formRef = React.useRef<HTMLFormElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
   const createMut = useCreateBranch();
   const updateMut = useUpdateBranch();
   const isAdd = mode === "Add";
@@ -38,7 +38,7 @@ export function BranchForm({
     defaultValues: branchFormDefaults,
   });
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (!visible) return;
     if (isAdd || !record) return reset(branchFormDefaults);
     reset({

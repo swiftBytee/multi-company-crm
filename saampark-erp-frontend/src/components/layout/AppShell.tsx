@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
@@ -23,6 +23,7 @@ const ROUTE_MODULE_MAP: Array<{ prefix: string; moduleCode: string }> = [
   { prefix: "/accounts", moduleCode: "ACCOUNTS" },
   { prefix: "/recurring-expenses", moduleCode: "RECURRING_EXPENSES" },
   { prefix: "/services", moduleCode: "SERVICES" },
+  { prefix: "/ecommerce", moduleCode: "ECOMMERCE" },
   { prefix: "/engagements", moduleCode: "SUBSCRIPTIONS" },
   { prefix: "/projects", moduleCode: "PROJECTS" },
   { prefix: "/tasks", moduleCode: "TASKS" },
@@ -30,6 +31,7 @@ const ROUTE_MODULE_MAP: Array<{ prefix: string; moduleCode: string }> = [
   { prefix: "/legal-services", moduleCode: "LEGAL_SERVICES" },
   { prefix: "/partners", moduleCode: "PARTNERS" },
   { prefix: "/hr", moduleCode: "HR" },
+  { prefix: "/kyc-verification", moduleCode: "HR" },
   { prefix: "/attendance", moduleCode: "ATTENDANCE" },
   { prefix: "/field-tracking", moduleCode: "FIELD_TRACKING" },
   { prefix: "/payroll", moduleCode: "PAYROLL" },
@@ -44,17 +46,17 @@ const ROUTE_MODULE_MAP: Array<{ prefix: string; moduleCode: string }> = [
   { prefix: "/collab", moduleCode: "COLLABORATION" },
 ];
 
-function RouteFreshWrapper({ children }: { children: React.ReactNode }) {
+function RouteFreshWrapper({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const routeKey = pathname;
   const reloadTick = useUIStore((s) => s.reloadTick);
   const canViewModule = useTenantStore((s) => s.canViewModule);
   const qc = useQueryClient();
 
-  const [visitSeq, setVisitSeq] = React.useState(0);
-  const lastRouteRef = React.useRef<string>(routeKey);
+  const [visitSeq, setVisitSeq] = useState(0);
+  const lastRouteRef = useRef<string>(routeKey);
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (lastRouteRef.current !== routeKey) {
       lastRouteRef.current = routeKey;
       setVisitSeq((v) => v + 1);
@@ -79,13 +81,13 @@ function RouteFreshWrapper({ children }: { children: React.ReactNode }) {
   return <div key={`${routeKey}::${visitSeq}::${reloadTick}`}>{children}</div>;
 }
 
-export function AppShell({ children }: { children: React.ReactNode }) {
+export function AppShell({ children }: { children: ReactNode }) {
   const isMobile = useIsMobile();
   const isSidebarCollapsed = useUIStore((s) => s.isSidebarCollapsed);
   const { token, user, hydrated, syncLiveProfile } = useTenantStore();
-  const syncedMeRef = React.useRef(false);
+  const syncedMeRef = useRef(false);
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (!hydrated || !token || syncedMeRef.current) return;
     syncedMeRef.current = true;
     apiClient
@@ -120,7 +122,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <Topbar />
       <main style={{ paddingLeft: isMobile ? 0 : isSidebarCollapsed ? 64 : 256 }} className="relative z-10 pt-16 min-h-screen transition-[padding-left] duration-200">
         <div className="p-3.5 sm:p-5 lg:p-6 max-w-[1800px] mx-auto w-full min-w-0">
-          <React.Suspense fallback={<PageShellSkeleton />}><RouteFreshWrapper>{children}</RouteFreshWrapper></React.Suspense>
+          <Suspense fallback={<PageShellSkeleton />}><RouteFreshWrapper>{children}</RouteFreshWrapper></Suspense>
         </div>
       </main>
     </div>

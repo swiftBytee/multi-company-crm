@@ -239,9 +239,13 @@ export const useTenantStore = create<TenantState>((set, get) => ({
   canViewModule: (moduleCode) => {
     const { user, activeRole, company, permissions } = get();
     if (!user || !company) return false;
-    const mods = company.enabledModules ?? [];
-    if (!mods.includes("ALL") && !mods.includes(moduleCode)) return false;
     if (user.isSuperAdmin || activeRole?.slug === "super-admin") return true;
+    const mods = company.enabledModules ?? [];
+    const moduleEnabled =
+      mods.includes("ALL") ||
+      mods.includes(moduleCode) ||
+      (moduleCode === "ECOMMERCE" && mods.includes("SERVICES"));
+    if (!moduleEnabled) return false;
     const perm = permissions.find((p) => p.moduleCode === moduleCode);
     if (perm) return Boolean(perm.canView);
     if (activeRole?.slug === "admin") return true;
@@ -255,11 +259,15 @@ export const useTenantStore = create<TenantState>((set, get) => ({
     const { user, activeRole, company, permissions } = get();
     const denied = { canView: false, canCreate: false, canEdit: false, canDelete: false, canApprove: false };
     if (!user || !company) return denied;
-    const mods = company.enabledModules ?? [];
-    if (!mods.includes("ALL") && !mods.includes(moduleCode)) return denied;
     if (user.isSuperAdmin || activeRole?.slug === "super-admin") {
       return { canView: true, canCreate: true, canEdit: true, canDelete: true, canApprove: true };
     }
+    const mods = company.enabledModules ?? [];
+    const moduleEnabled =
+      mods.includes("ALL") ||
+      mods.includes(moduleCode) ||
+      (moduleCode === "ECOMMERCE" && mods.includes("SERVICES"));
+    if (!moduleEnabled) return denied;
     const perm = permissions.find((p) => p.moduleCode === moduleCode);
     if (perm) {
       return { canView: perm.canView, canCreate: perm.canCreate, canEdit: perm.canEdit, canDelete: perm.canDelete, canApprove: perm.canApprove };
@@ -280,11 +288,15 @@ export function useModulePermission(moduleCode: string) {
   return useMemo(() => {
     const denied = { canView: false, canCreate: false, canEdit: false, canDelete: false, canApprove: false };
     if (!user || !company) return denied;
-    const mods = company.enabledModules ?? [];
-    if (!mods.includes("ALL") && !mods.includes(moduleCode)) return denied;
     if (user.isSuperAdmin || activeRole?.slug === "super-admin") {
       return { canView: true, canCreate: true, canEdit: true, canDelete: true, canApprove: true };
     }
+    const mods = company.enabledModules ?? [];
+    const moduleEnabled =
+      mods.includes("ALL") ||
+      mods.includes(moduleCode) ||
+      (moduleCode === "ECOMMERCE" && mods.includes("SERVICES"));
+    if (!moduleEnabled) return denied;
     const perm = permissions.find((p) => p.moduleCode === moduleCode);
     if (perm) {
       return {

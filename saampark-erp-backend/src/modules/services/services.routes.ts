@@ -1,40 +1,25 @@
 import { Router } from "express";
 import { z } from "zod";
-import { BillingCycleUnit, DeliverableFrequency, DiscountType, ServiceType } from "@prisma/client";
-import { asyncHandler } from "../../shared/asyncHandler";
-import { sendSuccess } from "../../shared/response";
-import { slugify } from "../../shared/crypto";
+import { BillingCycleUnit, DeliverableFrequency, DiscountType, ServiceDeliveryTarget, ServiceType } from "@prisma/client";
 import { requireAuth, requireAdminOrSuperAdmin } from "../../shared/middleware/auth";
 import { validateBody } from "../../shared/middleware/validate";
+import * as servicesController from "./services.controller";
 
 const router = Router();
+
 router.use(requireAuth);
 
 // Service Categories
-router.get("/categories", asyncHandler(async (req, res) => {
-  return sendSuccess(res, await req.tenantDb.serviceCategory.findMany({
-    include: { _count: { select: { services: true } } },
-    orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
-  }));
-}));
+router.get("/categories", servicesController.listCategories);
 
 router.post("/categories", requireAdminOrSuperAdmin, validateBody(z.object({
   name: z.string().min(2),
   icon: z.string().optional(),
   sortOrder: z.coerce.number().int().default(0),
-})), asyncHandler(async (req, res) => {
-  return sendSuccess(res, await req.tenantDb.serviceCategory.create({
-    data: { name: req.body.name, slug: slugify(req.body.name), icon: req.body.icon, sortOrder: req.body.sortOrder },
-  }), "Service category created", 201);
-}));
+})), servicesController.createCategories);
 
 // Dynamic Deliverable Task Master (Unlimited DM/service task types)
-router.get("/deliverable-tasks", asyncHandler(async (req, res) => {
-  return sendSuccess(res, await req.tenantDb.deliverableTaskMaster.findMany({
-    where: req.query.categoryId ? { categoryId: String(req.query.categoryId) } : {},
-    orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
-  }));
-}));
+router.get("/deliverable-tasks", servicesController.listDeliverableTasks);
 
 router.post("/deliverable-tasks", requireAdminOrSuperAdmin, validateBody(z.object({
   categoryId: z.string().uuid().optional().nullable(),
@@ -44,9 +29,7 @@ router.post("/deliverable-tasks", requireAdminOrSuperAdmin, validateBody(z.objec
   defaultUnitLabel: z.string().default("Nos"),
   requiresProofUrl: z.boolean().default(true),
   defaultEstimatedMinutes: z.coerce.number().int().positive().optional(),
-})), asyncHandler(async (req, res) => {
-  return sendSuccess(res, await req.tenantDb.deliverableTaskMaster.create({ data: req.body }), "Task master created", 201);
-}));
+})), servicesController.createDeliverableTasks);
 
 router.patch("/deliverable-tasks/:id", requireAdminOrSuperAdmin, validateBody(z.object({
   name: z.string().min(2).optional(),
@@ -55,33 +38,27 @@ router.patch("/deliverable-tasks/:id", requireAdminOrSuperAdmin, validateBody(z.
   requiresProofUrl: z.boolean().optional(),
   defaultEstimatedMinutes: z.coerce.number().int().positive().optional().nullable(),
   isActive: z.boolean().optional(),
-})), asyncHandler(async (req, res) => {
-  return sendSuccess(res, await req.tenantDb.deliverableTaskMaster.update({ where: { id: req.params.id }, data: req.body }), "Task master updated");
-}));
+})), servicesController.updateDeliverableTasks);
 
 // Services & Plans
-router.get("/", asyncHandler(async (req, res) => {
-  return sendSuccess(res, await req.tenantDb.serviceMaster.findMany({
-    where: req.query.categoryId ? { categoryId: String(req.query.categoryId) } : {},
-    include: {
-      category: { select: { id: true, name: true, slug: true } },
-      plans: { include: { deliverableTemplates: { include: { taskMaster: true } }, discountRules: true } },
-    },
-    orderBy: { name: "asc" },
-  }));
-}));
+router.get("/", servicesController.listAll);
 
 router.post("/", requireAdminOrSuperAdmin, validateBody(z.object({
   categoryId: z.string().uuid(),
   name: z.string().min(2),
   code: z.string().min(2).transform((v) => v.toUpperCase()),
   serviceType: z.nativeEnum(ServiceType),
-  description: z.string().optional(),
+  deliveryTarget: z.nativeEnum(ServiceDeliveryTarget).optional(),
+  slug: z.string().optional().nullable(),
+  shortDescription: z.string().optional().nullable(),
+  description: z.string().optional().nullable(),
+  thumbnailUrl: z.string().optional().nullable(),
+  deliveryDays: z.coerce.number().int().positive().optional().nullable(),
+  isPublishedOnWeb: z.boolean().default(true),
+  isFeatured: z.boolean().default(false),
   hsnSacCode: z.string().optional(),
   gstRate: z.coerce.number().min(0).max(28).default(18),
-})), asyncHandler(async (req, res) => {
-  return sendSuccess(res, await req.tenantDb.serviceMaster.create({ data: req.body }), "Service created", 201);
-}));
+})), servicesController.create);
 
 router.post("/:serviceId/plans", requireAdminOrSuperAdmin, validateBody(z.object({
   name: z.string().min(2),
@@ -98,18 +75,7 @@ router.post("/:serviceId/plans", requireAdminOrSuperAdmin, validateBody(z.object
     frequency: z.nativeEnum(DeliverableFrequency).default(DeliverableFrequency.PER_CYCLE),
     instructions: z.string().optional(),
   })).optional(),
-})), asyncHandler(async (req, res) => {
-  const { deliverableTemplates, ...planData } = req.body;
-  const plan = await req.tenantDb.servicePlan.create({
-    data: {
-      serviceId: req.params.serviceId,
-      ...planData,
-      deliverableTemplates: deliverableTemplates?.length ? { create: deliverableTemplates } : undefined,
-    },
-    include: { deliverableTemplates: { include: { taskMaster: true } } },
-  });
-  return sendSuccess(res, plan, "Service plan created", 201);
-}));
+})), servicesController.createPlans);
 
 router.post("/discounts", requireAdminOrSuperAdmin, validateBody(z.object({
   planId: z.string().uuid().optional().nullable(),
@@ -118,8 +84,6 @@ router.post("/discounts", requireAdminOrSuperAdmin, validateBody(z.object({
   discountType: z.nativeEnum(DiscountType).default(DiscountType.PERCENTAGE),
   discountValue: z.coerce.number().positive(),
   label: z.string().optional(),
-})), asyncHandler(async (req, res) => {
-  return sendSuccess(res, await req.tenantDb.subscriptionDiscountMaster.create({ data: req.body }), "Discount slab created", 201);
-}));
+})), servicesController.createDiscounts);
 
 export default router;

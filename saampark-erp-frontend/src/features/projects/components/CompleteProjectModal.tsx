@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Calendar, CheckCircle2, Gift, Globe, Plus, Server, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { AppPopup } from "@/common/components/AppPopup";
@@ -88,14 +88,14 @@ export function CompleteProjectModal({
   const completeMut = useCompleteProject();
   const addOffersMut = useAddProjectComplimentaryOffers();
 
-  const todayIso = React.useMemo(() => new Date().toISOString().slice(0, 10), []);
-  const [handoverDate, setHandoverDate] = React.useState(todayIso);
-  const [liveUrl, setLiveUrl] = React.useState("");
-  const [handoverNotes, setHandoverNotes] = React.useState("");
-  const [includeFreeOffers, setIncludeFreeOffers] = React.useState(true);
-  const [offers, setOffers] = React.useState<OfferDraft[]>([makeDefaultOffer(todayIso)]);
+  const todayIso = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const [handoverDate, setHandoverDate] = useState(todayIso);
+  const [liveUrl, setLiveUrl] = useState("");
+  const [handoverNotes, setHandoverNotes] = useState("");
+  const [includeFreeOffers, setIncludeFreeOffers] = useState(true);
+  const [offers, setOffers] = useState<OfferDraft[]>([makeDefaultOffer(todayIso)]);
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (!visible || !project) return;
     const nowIso = new Date().toISOString().slice(0, 10);
     setHandoverDate(nowIso);

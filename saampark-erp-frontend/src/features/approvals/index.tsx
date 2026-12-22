@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ShieldCheck, X } from "lucide-react";
 import { toast } from "sonner";
@@ -31,7 +31,7 @@ interface ApprovalRule {
 
 export function ApprovalsIndex() {
   const qc = useQueryClient();
-  const [tab, setTab] = React.useState("queue");
+  const [tab, setTab] = useState("queue");
 
   const { data: requests = [], isLoading } = useQuery({
     queryKey: ["erp-approval-reqs"],

@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
@@ -90,16 +90,16 @@ function toMonthlyEquivalent(amount: number, unit: string): number {
 export function RecurringExpensesIndex() {
   const qc = useQueryClient();
   const confirm = useConfirm();
-  const [filterTab, setFilterTab] = React.useState("ALL");
-  const [createOpen, setCreateOpen] = React.useState(false);
-  const [editTarget, setEditTarget] = React.useState<RecSchedule | null>(null);
+  const [filterTab, setFilterTab] = useState("ALL");
+  const [createOpen, setCreateOpen] = useState(false);
+  const [editTarget, setEditTarget] = useState<RecSchedule | null>(null);
 
   // Pay occurrence modal state
-  const [payTarget, setPayTarget] = React.useState<{ schedule: RecSchedule; occ: RecOccurrence } | null>(null);
-  const [payAmount, setPayAmount] = React.useState<number>(0);
-  const [payMode, setPayMode] = React.useState("UPI");
-  const [payRef, setPayRef] = React.useState("");
-  const [payRemarks, setPayRemarks] = React.useState("");
+  const [payTarget, setPayTarget] = useState<{ schedule: RecSchedule; occ: RecOccurrence } | null>(null);
+  const [payAmount, setPayAmount] = useState<number>(0);
+  const [payMode, setPayMode] = useState("UPI");
+  const [payRef, setPayRef] = useState("");
+  const [payRemarks, setPayRemarks] = useState("");
 
   const { data = [], isLoading } = useQuery({
     queryKey: ["erp-recurring"],
@@ -182,7 +182,7 @@ export function RecurringExpensesIndex() {
   });
 
   // Compute live alert metrics & due statuses
-  const enriched = React.useMemo(() => {
+  const enriched = useMemo(() => {
     return data.map((s) => {
       const nextOcc = s.occurrences.find((o) => o.status !== "PAID" && o.status !== "SKIPPED") ?? null;
       const daysUntil = s.status === "ACTIVE" && nextOcc ? getDaysUntil(nextOcc.dueDate) : null;
@@ -204,7 +204,7 @@ export function RecurringExpensesIndex() {
   );
   const totalCyclesPaid = enriched.reduce((sum, r) => sum + r.completedCycles, 0);
 
-  const filteredRows = React.useMemo(() => {
+  const filteredRows = useMemo(() => {
     if (filterTab === "DUE") return enriched.filter((r) => r.isOverdue || r.isDueSoon);
     if (filterTab === "PERSONAL") return enriched.filter((r) => r.ownerScope === "PERSONAL_OWN");
     if (filterTab === "COMPANY") return enriched.filter((r) => r.ownerScope !== "PERSONAL_OWN");
@@ -244,7 +244,7 @@ export function RecurringExpensesIndex() {
     setCreateOpen(true);
   };
 
-  const columns = React.useMemo<ColumnDef<(typeof enriched)[number]>[]>(
+  const columns = useMemo<ColumnDef<(typeof enriched)[number]>[]>(
     () => [
       {
         accessorKey: "title",

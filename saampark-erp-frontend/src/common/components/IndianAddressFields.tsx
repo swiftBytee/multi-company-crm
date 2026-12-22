@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import type { Control, FieldErrors, FieldValues, Path, UseFormRegister, UseFormSetValue, UseFormWatch } from "react-hook-form";
 import { Loader2, MapPin, Search } from "lucide-react";
 import { toast } from "sonner";
@@ -41,7 +41,7 @@ export function IndianAddressFields<T extends FieldValues>({
   const stateVal = String(watch("state" as Path<T>) ?? "");
   const stateCodeVal = hasStateCodeField ? String(watch("stateCode" as Path<T>) ?? "") : "";
 
-  const applyPincodeResult = React.useCallback(
+  const applyPincodeResult = useCallback(
     async (pin: string, showToast = false) => {
       const result = await lookup(pin);
       if (!result) return;
@@ -66,7 +66,7 @@ export function IndianAddressFields<T extends FieldValues>({
   );
 
   // Auto-lookup smoothly when user types a 6-digit Indian pincode
-  React.useEffect(() => {
+  useEffect(() => {
     if (isReadOnly) return;
     const digits = pincodeVal.replace(/\D/g, "");
     if (digits.length === 6) {
@@ -77,7 +77,7 @@ export function IndianAddressFields<T extends FieldValues>({
     }
   }, [pincodeVal, isReadOnly, applyPincodeResult]);
 
-  const postOfficeOptions = React.useMemo(
+  const postOfficeOptions = useMemo(
     () =>
       postOffices.map((po) => ({
         value: po.name,
@@ -88,7 +88,7 @@ export function IndianAddressFields<T extends FieldValues>({
     [postOffices]
   );
 
-  const policeStationOptions = React.useMemo(() => {
+  const policeStationOptions = useMemo(() => {
     const uniq = Array.from(new Set([...policeStations, ...(policeStationVal ? [policeStationVal] : [])])).filter(Boolean);
     return uniq.map((ps) => ({ value: ps, label: ps, badge: "Block / PS" }));
   }, [policeStations, policeStationVal]);

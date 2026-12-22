@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { GitBranch, MapPin, Plus } from "lucide-react";
 import { DataTable } from "@/common/components/DataTable";
@@ -16,26 +16,26 @@ import { BranchForm } from "./components/BranchForm";
 import { SubBranchForm } from "./components/SubBranchForm";
 
 export function BranchesIndex() {
-  const [tab, setTab] = React.useState("branches");
-  const [filterBranchId, setFilterBranchId] = React.useState("");
+  const [tab, setTab] = useState("branches");
+  const [filterBranchId, setFilterBranchId] = useState("");
 
   const { data: branches = [], isLoading: loadingBranches } = useBranches();
   const { data: subBranches = [], isLoading: loadingSubs } = useSubBranches(filterBranchId || undefined);
 
-  const [branchForm, setBranchForm] = React.useState<{
+  const [branchForm, setBranchForm] = useState<{
     visible: boolean;
     mode: OperationMode;
     record: BranchRecord | null;
   }>({ visible: false, mode: "Add", record: null });
 
-  const [subForm, setSubForm] = React.useState<{
+  const [subForm, setSubForm] = useState<{
     visible: boolean;
     mode: OperationMode;
     record: SubBranchRecord | null;
     defaultBranchId?: string;
   }>({ visible: false, mode: "Add", record: null });
 
-  const branchColumns = React.useMemo<ColumnDef<BranchRecord>[]>(
+  const branchColumns = useMemo<ColumnDef<BranchRecord>[]>(
     () => [
       {
         accessorKey: "name",
@@ -111,7 +111,7 @@ export function BranchesIndex() {
     []
   );
 
-  const subBranchColumns = React.useMemo<ColumnDef<SubBranchRecord>[]>(
+  const subBranchColumns = useMemo<ColumnDef<SubBranchRecord>[]>(
     () => [
       {
         accessorKey: "name",

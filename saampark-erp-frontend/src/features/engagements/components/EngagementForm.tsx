@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -48,25 +48,25 @@ export function EngagementForm({ visible, onClose }: { visible: boolean; onClose
     queryFn: async () => (await apiClient.get<Array<{ id: string; name: string }>>("/api/rbac/teams")).data,
   });
 
-  const [branchId, setBranchId] = React.useState("");
-  const [clientId, setClientId] = React.useState("");
-  const [serviceId, setServiceId] = React.useState("");
-  const [planId, setPlanId] = React.useState("");
-  const [billingType, setBillingType] = React.useState("GST");
-  const [scheduleMode, setScheduleMode] = React.useState("SUBSCRIPTION_ADVANCE");
-  const [totalCycles, setTotalCycles] = React.useState(12);
-  const [advanceCycles, setAdvanceCycles] = React.useState(2);
-  const [unitPrice, setUnitPrice] = React.useState(2999);
-  const [downPaymentNow, setDownPaymentNow] = React.useState(0);
-  const [emiCount, setEmiCount] = React.useState(4);
-  const [startDate, setStartDate] = React.useState(new Date().toISOString().slice(0, 10));
-  const [assignedUserId, setAssignedUserId] = React.useState("");
-  const [assignedTeamId, setAssignedTeamId] = React.useState("");
-  const [commUserId, setCommUserId] = React.useState("");
-  const [commRate, setCommRate] = React.useState(5);
-  const [commitments, setCommitments] = React.useState<CommitmentDraft[]>([]);
+  const [branchId, setBranchId] = useState("");
+  const [clientId, setClientId] = useState("");
+  const [serviceId, setServiceId] = useState("");
+  const [planId, setPlanId] = useState("");
+  const [billingType, setBillingType] = useState("GST");
+  const [scheduleMode, setScheduleMode] = useState("SUBSCRIPTION_ADVANCE");
+  const [totalCycles, setTotalCycles] = useState(12);
+  const [advanceCycles, setAdvanceCycles] = useState(2);
+  const [unitPrice, setUnitPrice] = useState(2999);
+  const [downPaymentNow, setDownPaymentNow] = useState(0);
+  const [emiCount, setEmiCount] = useState(4);
+  const [startDate, setStartDate] = useState(new Date().toISOString().slice(0, 10));
+  const [assignedUserId, setAssignedUserId] = useState("");
+  const [assignedTeamId, setAssignedTeamId] = useState("");
+  const [commUserId, setCommUserId] = useState("");
+  const [commRate, setCommRate] = useState(5);
+  const [commitments, setCommitments] = useState<CommitmentDraft[]>([]);
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (visible && !branchId) setBranchId(activeBranchId || branches[0]?.id || "");
   }, [visible, activeBranchId, branches, branchId]);
 

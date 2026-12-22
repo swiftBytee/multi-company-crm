@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useEffect, useRef } from "react";
 import { useFieldArray, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
@@ -33,7 +33,7 @@ export function RecordReceiptModal({
   prefillNotes?: string | null;
   onClose: () => void;
 }) {
-  const formRef = React.useRef<HTMLFormElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
   const receiptMut = useRecordReceipt();
 
   const { data: accounts = [] } = useQuery({
@@ -58,7 +58,7 @@ export function RecordReceiptModal({
   const watchedSplits = useWatch({ control, name: "splits" });
   const splits = watchedSplits ?? [];
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (!invoice) return;
     const maxDue = Number(invoice.balanceDue);
     const defaultAmt =

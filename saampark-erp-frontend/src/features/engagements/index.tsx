@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -122,17 +122,17 @@ export function EngagementsIndex() {
   const trackParam = searchParams.get("track");
   const perm = useModulePermission("SUBSCRIPTIONS");
 
-  const [tab, setTab] = React.useState<string>(() => {
+  const [tab, setTab] = useState<string>(() => {
     if (trackParam === "digital-marketing") return "digital-marketing";
     if (trackParam === "retainers") return "retainers";
     return perm.canCreate ? "all" : "mine";
   });
-  const [viewMode, setViewMode] = React.useState<"table" | "cards">("table");
-  const [healthFilter, setHealthFilter] = React.useState("");
-  const [assigneeFilter, setAssigneeFilter] = React.useState("");
-  const [createOpen, setCreateOpen] = React.useState(false);
+  const [viewMode, setViewMode] = useState<"table" | "cards">("table");
+  const [healthFilter, setHealthFilter] = useState("");
+  const [assigneeFilter, setAssigneeFilter] = useState("");
+  const [createOpen, setCreateOpen] = useState(false);
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (trackParam === "digital-marketing") setTab("digital-marketing");
     else if (trackParam === "retainers") setTab("retainers");
   }, [trackParam]);
@@ -141,17 +141,17 @@ export function EngagementsIndex() {
   const { data = [], isLoading } = useEngagements(activeFinancialYear);
   const { data: myTasks = [] } = useMyDeliverables();
 
-  const enrichedAll = React.useMemo(() => data.map(enrichEngagement), [data]);
-  const dmList = React.useMemo(() => enrichedAll.filter(isDigitalMarketingEngagement), [enrichedAll]);
-  const retainerList = React.useMemo(() => enrichedAll.filter((e) => !isDigitalMarketingEngagement(e)), [enrichedAll]);
+  const enrichedAll = useMemo(() => data.map(enrichEngagement), [data]);
+  const dmList = useMemo(() => enrichedAll.filter(isDigitalMarketingEngagement), [enrichedAll]);
+  const retainerList = useMemo(() => enrichedAll.filter((e) => !isDigitalMarketingEngagement(e)), [enrichedAll]);
   const baseTrackList = tab === "digital-marketing" ? dmList : tab === "retainers" ? retainerList : enrichedAll;
 
-  const allAssigneeOptions = React.useMemo(() => {
+  const allAssigneeOptions = useMemo(() => {
     const names = Array.from(new Set(enrichedAll.flatMap((e) => e.assignees))).sort();
     return names.map((n) => ({ value: n, label: n }));
   }, [enrichedAll]);
 
-  const displayedList = React.useMemo(() => {
+  const displayedList = useMemo(() => {
     return baseTrackList.filter((e) => {
       if (healthFilter && e.health !== healthFilter) return false;
       if (assigneeFilter && !e.assignees.includes(assigneeFilter)) return false;
@@ -180,7 +180,7 @@ export function EngagementsIndex() {
     else if (trackParam) router.replace("/engagements");
   };
 
-  const columns = React.useMemo<ColumnDef<EnrichedEngagement>[]>(
+  const columns = useMemo<ColumnDef<EnrichedEngagement>[]>(
     () => [
       {
         accessorKey: "client.companyName",

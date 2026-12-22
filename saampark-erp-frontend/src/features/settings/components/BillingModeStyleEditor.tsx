@@ -1,6 +1,5 @@
 "use client";
 
-import * as React from "react";
 import { Palette } from "lucide-react";
 import { SectionHeading } from "@/common/components/SectionHeading";
 import { Input } from "@/common/components/ui/input";

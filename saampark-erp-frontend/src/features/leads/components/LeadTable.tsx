@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useMemo, type ReactNode } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Building2, FileText, GitBranch, Lock, Store, Unlock } from "lucide-react";
 import { toast } from "sonner";
@@ -34,14 +34,14 @@ export function LeadTable({
   onStage: (l: LeadRecord) => void;
   onEdit: (l: LeadRecord) => void;
   onDelete: (l: LeadRecord) => void;
-  toolbarRight?: React.ReactNode;
+  toolbarRight?: ReactNode;
 }) {
   const { user, activeRole } = useTenantStore();
   const isAdmin = Boolean(user?.isSuperAdmin || ["super-admin", "admin"].includes(activeRole?.slug || ""));
   const unlockMut = useUnlockLead();
   const lockMut = useLockLead();
 
-  const columns = React.useMemo<ColumnDef<LeadRecord>[]>(
+  const columns = useMemo<ColumnDef<LeadRecord>[]>(
     () => [
       {
         accessorKey: "businessName",

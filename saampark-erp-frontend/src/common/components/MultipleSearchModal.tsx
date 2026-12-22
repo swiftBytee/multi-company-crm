@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Search } from "lucide-react";
 import { apiClient } from "@/common/utility/apiClient";
@@ -35,18 +35,18 @@ export function MultipleSearchModal<T extends { id: string } & Record<string, un
   adjAmt,
 }: MultipleSearchModalProps<T>) {
   const isMobile = useIsMobile();
-  const [search, setSearch] = React.useState("");
-  const [debounced, setDebounced] = React.useState("");
-  const [selected, setSelected] = React.useState<T[]>(initialSelected);
+  const [search, setSearch] = useState("");
+  const [debounced, setDebounced] = useState("");
+  const [selected, setSelected] = useState<T[]>(initialSelected);
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (!open) return;
     setSelected(initialSelected);
     setSearch("");
     setDebounced("");
   }, [open, initialSelected]);
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (!open) return;
     const t = setTimeout(() => setDebounced(search.trim()), 350);
     return () => clearTimeout(t);

@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Check, MessageSquareWarning, XCircle } from "lucide-react";
 import { toast } from "sonner";
@@ -22,7 +22,7 @@ interface PublicQuote {
 
 export function PublicProposalIndex({ token }: { token: string }) {
   const qc = useQueryClient();
-  const [remarks, setRemarks] = React.useState("");
+  const [remarks, setRemarks] = useState("");
 
   const { data, isLoading, error } = useQuery({
     queryKey: ["public-proposal", token],

@@ -35,6 +35,9 @@ import profileRoutes from "./modules/profiles/profile.routes";
 import reportsRoutes from "./modules/reports/reports.routes";
 import clientLeadsRoutes from "./modules/client-leads/clientLeads.routes";
 import vaultRoutes from "./modules/vault/vault.routes";
+import publicStorefrontRoutes from "./modules/public-storefront/public.routes";
+import ecommerceAdminRoutes from "./modules/public-storefront/ecommerceAdmin.routes";
+import kycRoutes from "./modules/kyc/kyc.routes";
 
 const app = express();
 
@@ -82,6 +85,11 @@ app.use("/api/profiles", profileRoutes);
 app.use("/api/reports", reportsRoutes);
 app.use("/api/client-leads", clientLeadsRoutes);
 app.use("/api/vault", vaultRoutes);
+app.use("/api/ecommerce", ecommerceAdminRoutes);
+app.use("/api/kyc", kycRoutes);
+
+// Public Unauthenticated Website & E-Commerce Purchase APIs (for saampark.com)
+app.use("/api/v1/public", publicStorefrontRoutes);
 
 // Direct root alias for ZKTeco / Realtime ADMS hardware pointing at /iclock/cdata
 app.use("/iclock", (req, res, next) => {

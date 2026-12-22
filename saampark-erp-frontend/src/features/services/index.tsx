@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { CheckSquare, FolderTree, Layers, Package, Plus } from "lucide-react";
 import { DataTable } from "@/common/components/DataTable";
@@ -27,14 +27,14 @@ interface FlatPlanRow extends ServicePlanItem {
 }
 
 export function ServicesIndex() {
-  const [tab, setTab] = React.useState("services");
-  const [modal, setModal] = React.useState<"category" | "service" | "task" | "plan" | "discount" | null>(null);
+  const [tab, setTab] = useState("services");
+  const [modal, setModal] = useState<"category" | "service" | "task" | "plan" | "discount" | null>(null);
 
   const { data: categories = [], isLoading: loadingCats } = useServiceCategories();
   const { data: services = [], isLoading: loadingServices } = useServicesList();
   const { data: tasks = [], isLoading: loadingTasks } = useDeliverableTasks();
 
-  const flatPlans = React.useMemo<FlatPlanRow[]>(
+  const flatPlans = useMemo<FlatPlanRow[]>(
     () =>
       services.flatMap((s) =>
         s.plans.map((p) => ({
@@ -48,7 +48,7 @@ export function ServicesIndex() {
     [services]
   );
 
-  const serviceColumns = React.useMemo<ColumnDef<ServiceItem>[]>(
+  const serviceColumns = useMemo<ColumnDef<ServiceItem>[]>(
     () => [
       {
         accessorKey: "name",
@@ -115,7 +115,7 @@ export function ServicesIndex() {
     []
   );
 
-  const planColumns = React.useMemo<ColumnDef<FlatPlanRow>[]>(
+  const planColumns = useMemo<ColumnDef<FlatPlanRow>[]>(
     () => [
       {
         accessorKey: "name",
@@ -189,7 +189,7 @@ export function ServicesIndex() {
     []
   );
 
-  const taskColumns = React.useMemo<ColumnDef<DeliverableTask>[]>(
+  const taskColumns = useMemo<ColumnDef<DeliverableTask>[]>(
     () => [
       { accessorKey: "code", header: "Task Code", cell: ({ row }) => <span className="font-mono font-bold text-primary">{row.original.code}</span> },
       { accessorKey: "name", header: "Deliverable Task Name", cell: ({ row }) => <span className="font-bold text-foreground">{row.original.name}</span> },
@@ -208,7 +208,7 @@ export function ServicesIndex() {
     []
   );
 
-  const categoryColumns = React.useMemo<ColumnDef<ServiceCat>[]>(
+  const categoryColumns = useMemo<ColumnDef<ServiceCat>[]>(
     () => [
       { accessorKey: "sortOrder", header: "#", cell: ({ row }) => <span className="font-mono text-muted-foreground">{row.original.sortOrder}</span> },
       { accessorKey: "name", header: "Category Name", cell: ({ row }) => <span className="font-bold text-foreground">{row.original.name}</span> },

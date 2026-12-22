@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Search } from "lucide-react";
 import { apiClient } from "@/common/utility/apiClient";
@@ -36,10 +36,10 @@ export function SearchModal<T extends { id: string } & Record<string, unknown>>(
   excludeIds = [],
 }: SearchModalProps<T>) {
   const isMobile = useIsMobile();
-  const [search, setSearch] = React.useState("");
-  const [debounced, setDebounced] = React.useState("");
+  const [search, setSearch] = useState("");
+  const [debounced, setDebounced] = useState("");
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (!open) {
       setSearch("");
       setDebounced("");
@@ -56,8 +56,8 @@ export function SearchModal<T extends { id: string } & Record<string, unknown>>(
       (await apiClient.get<T[]>(endpoint, { ...baseParams, ...(debounced ? { search: debounced } : {}) })).data,
   });
 
-  const excluded = React.useMemo(() => new Set(excludeIds), [excludeIds]);
-  const rows = React.useMemo(() => data.filter((r) => !excluded.has(r.id)), [data, excluded]);
+  const excluded = useMemo(() => new Set(excludeIds), [excludeIds]);
+  const rows = useMemo(() => data.filter((r) => !excluded.has(r.id)), [data, excluded]);
 
   return (
     <AppPopup visible={open} onClose={onClose} title={title} size="lg">

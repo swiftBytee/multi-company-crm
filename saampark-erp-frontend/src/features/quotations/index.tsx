@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -24,18 +24,18 @@ export function QuotationsIndex() {
   const confirm = useConfirm();
   const router = useRouter();
   const params = useSearchParams();
-  const [docType, setDocType] = React.useState("");
+  const [docType, setDocType] = useState("");
   const activeFinancialYear = useTenantStore((s) => s.activeFinancialYear);
   const { data = [], isLoading } = useQuotations(docType, activeFinancialYear);
   const sendMut = useSendQuotationEmail();
   const deleteMut = useDeleteQuotation();
 
-  const [formOpen, setFormOpen] = React.useState(false);
-  const [editId, setEditId] = React.useState<string | null>(null);
-  const [fromInvoiceId, setFromInvoiceId] = React.useState<string | null>(null);
-  const [previewId, setPreviewId] = React.useState<string | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const [editId, setEditId] = useState<string | null>(null);
+  const [fromInvoiceId, setFromInvoiceId] = useState<string | null>(null);
+  const [previewId, setPreviewId] = useState<string | null>(null);
 
-  React.useEffect(() => {
+  useEffect(() => {
     const invId = params.get("fromInvoice");
     if (!invId) return;
     setEditId(null);
@@ -44,7 +44,7 @@ export function QuotationsIndex() {
     router.replace("/quotations");
   }, [params, router]);
 
-  const handleDelete = React.useCallback(
+  const handleDelete = useCallback(
     async (q: QuotationRecord) => {
       const ok = await confirm({
         title: `Move ${q.quotationNo} to Recycle Bin?`,
@@ -62,7 +62,7 @@ export function QuotationsIndex() {
     [confirm, deleteMut]
   );
 
-  const columns = React.useMemo<ColumnDef<QuotationRecord>[]>(
+  const columns = useMemo<ColumnDef<QuotationRecord>[]>(
     () => [
       {
         accessorKey: "quotationNo",

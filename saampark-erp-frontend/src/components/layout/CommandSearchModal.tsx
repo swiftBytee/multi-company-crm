@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, Loader2, Search } from "lucide-react";
@@ -34,23 +34,24 @@ const TYPE_TONES: Record<string, "blue" | "emerald" | "purple" | "amber" | "rose
   "Secret Vault": "rose",
   Expense: "rose",
   "Recurring Bill": "amber",
+  "E-Commerce Order": "emerald",
 };
 
 export function CommandSearchModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const router = useRouter();
   const canViewModule = useTenantStore((s) => s.canViewModule);
   const isSuperAdmin = useTenantStore((s) => Boolean(s.user?.isSuperAdmin));
-  const [query, setQuery] = React.useState("");
-  const [debounced, setDebounced] = React.useState("");
+  const [query, setQuery] = useState("");
+  const [debounced, setDebounced] = useState("");
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (!open) {
       setQuery("");
       setDebounced("");
     }
   }, [open]);
 
-  React.useEffect(() => {
+  useEffect(() => {
     const t = setTimeout(() => setDebounced(query.trim()), 200);
     return () => clearTimeout(t);
   }, [query]);
@@ -64,7 +65,7 @@ export function CommandSearchModal({ open, onClose }: { open: boolean; onClose: 
 
   const q = query.trim().toLowerCase();
 
-  const navMatches = React.useMemo(() => {
+  const navMatches = useMemo(() => {
     const flat: Array<{ name: string; href: string; group: string }> = [];
     for (const item of ERP_NAV_ITEMS) {
       if (item.subItems?.length) {

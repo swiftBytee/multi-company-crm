@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiClient } from "@/common/utility/apiClient";
 import { useTenantStore } from "@/store/useTenantStore";
@@ -35,7 +35,7 @@ export function TenantThemeSync() {
       ).data,
   });
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (!theme) return;
     const root = document.documentElement;
     root.style.setProperty("--primary", theme.primaryHex);

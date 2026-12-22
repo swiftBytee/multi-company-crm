@@ -1,17 +1,17 @@
 "use client";
 
-import * as React from "react";
+import { forwardRef, type InputHTMLAttributes, type ReactNode } from "react";
 import { cn } from "@/common/utility/cn";
 
-export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {
-  leftIcon?: React.ReactNode;
-  rightIcon?: React.ReactNode;
+export interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
+  leftIcon?: ReactNode;
+  rightIcon?: ReactNode;
   wrapperClassName?: string;
 }
 
 const WIDTH_TOKEN_RE = /^(?:[a-z]+:)*(?:w-|min-w-|max-w-|flex-|shrink-|grow-)/;
 
-export const Input = React.forwardRef<HTMLInputElement, InputProps>(
+export const Input = forwardRef<HTMLInputElement, InputProps>(
   ({ className, wrapperClassName, type = "text", leftIcon, rightIcon, ...props }, ref) => {
     const tokens = (className || "").split(/\s+/).filter(Boolean);
     const widthClasses = tokens.filter((t) => WIDTH_TOKEN_RE.test(t));

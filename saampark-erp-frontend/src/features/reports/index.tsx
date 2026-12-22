@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useState } from "react";
 import { BarChart3, Printer } from "lucide-react";
 import { Tabs } from "@/common/components/Tabs";
 import { Button } from "@/common/components/ui/button";
@@ -24,11 +24,11 @@ export function ReportsIndex() {
   const activeBranchId = useTenantStore((s) => s.activeBranchId);
   const activeFinancialYear = useTenantStore((s) => s.activeFinancialYear);
   const now = new Date();
-  const [tab, setTab] = React.useState("branch");
-  const [from, setFrom] = React.useState("");
-  const [to, setTo] = React.useState("");
-  const [month, setMonth] = React.useState(now.getMonth() + 1);
-  const [year, setYear] = React.useState(now.getFullYear());
+  const [tab, setTab] = useState("branch");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [month, setMonth] = useState(now.getMonth() + 1);
+  const [year, setYear] = useState(now.getFullYear());
 
   const gst = useGstReport({ from: from || undefined, to: to || undefined, branchId: activeBranchId, financialYear: activeFinancialYear });
   const aging = useAgingReport(activeBranchId);

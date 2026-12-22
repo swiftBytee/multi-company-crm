@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { AppPopup } from "@/common/components/AppPopup";
@@ -38,31 +38,31 @@ export function ServiceCatalogModals({
   const createPlan = useCreatePlan();
   const createDisc = useCreateDiscountSlab();
 
-  const [catName, setCatName] = React.useState("");
-  const [srvCatId, setSrvCatId] = React.useState("");
-  const [srvName, setSrvName] = React.useState("");
-  const [srvCode, setSrvCode] = React.useState("");
-  const [srvType, setSrvType] = React.useState("SUBSCRIPTION");
-  const [srvHsn, setSrvHsn] = React.useState("998314");
-  const [srvGst, setSrvGst] = React.useState(18);
+  const [catName, setCatName] = useState("");
+  const [srvCatId, setSrvCatId] = useState("");
+  const [srvName, setSrvName] = useState("");
+  const [srvCode, setSrvCode] = useState("");
+  const [srvType, setSrvType] = useState("SUBSCRIPTION");
+  const [srvHsn, setSrvHsn] = useState("998314");
+  const [srvGst, setSrvGst] = useState(18);
 
-  const [taskCode, setTaskCode] = React.useState("");
-  const [taskName, setTaskName] = React.useState("");
-  const [taskUnit, setTaskUnit] = React.useState("Nos");
+  const [taskCode, setTaskCode] = useState("");
+  const [taskName, setTaskName] = useState("");
+  const [taskUnit, setTaskUnit] = useState("Nos");
 
-  const [planServiceId, setPlanServiceId] = React.useState("");
-  const [planName, setPlanName] = React.useState("");
-  const [planCycle, setPlanCycle] = React.useState("MONTHLY");
-  const [planDuration, setPlanDuration] = React.useState(12);
-  const [planPrice, setPlanPrice] = React.useState(2999);
-  const [planSetup, setPlanSetup] = React.useState(0);
-  const [planTasks, setPlanTasks] = React.useState<Array<{ taskMasterId: string; targetCount: number; unitLabel: string }>>([]);
+  const [planServiceId, setPlanServiceId] = useState("");
+  const [planName, setPlanName] = useState("");
+  const [planCycle, setPlanCycle] = useState("MONTHLY");
+  const [planDuration, setPlanDuration] = useState(12);
+  const [planPrice, setPlanPrice] = useState(2999);
+  const [planSetup, setPlanSetup] = useState(0);
+  const [planTasks, setPlanTasks] = useState<Array<{ taskMasterId: string; targetCount: number; unitLabel: string }>>([]);
 
-  const [discPlanId, setDiscPlanId] = React.useState("");
-  const [discMin, setDiscMin] = React.useState(12);
-  const [discType, setDiscType] = React.useState("PERCENTAGE");
-  const [discVal, setDiscVal] = React.useState(10);
-  const [discLabel, setDiscLabel] = React.useState("Annual Saver");
+  const [discPlanId, setDiscPlanId] = useState("");
+  const [discMin, setDiscMin] = useState(12);
+  const [discType, setDiscType] = useState("PERCENTAGE");
+  const [discVal, setDiscVal] = useState(10);
+  const [discLabel, setDiscLabel] = useState("Annual Saver");
 
   const catOptions = categories.map((c) => ({ value: c.id, label: c.name }));
   const srvOptions = services.map((s) => ({ value: s.id, label: s.name, badge: s.code }));

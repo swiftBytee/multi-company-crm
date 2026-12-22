@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -65,17 +65,17 @@ export function TasksIndex() {
   const perm = useModulePermission("TASKS");
   const { activeBranchId, activeFinancialYear } = useTenantStore();
 
-  const [scopeTab, setScopeTab] = React.useState("ALL");
-  const [viewMode, setViewMode] = React.useState<"list" | "kanban">("list");
-  const [modalOpen, setModalOpen] = React.useState(false);
-  const [editId, setEditId] = React.useState<string | null>(null);
-  const [title, setTitle] = React.useState("");
-  const [description, setDescription] = React.useState("");
-  const [priority, setPriority] = React.useState<TaskItem["priority"]>("HIGH");
-  const [status, setStatus] = React.useState<TaskItem["status"]>("TODO");
-  const [assignedToId, setAssignedToId] = React.useState("");
-  const [projectId, setProjectId] = React.useState("");
-  const [dueDate, setDueDate] = React.useState(new Date().toISOString().slice(0, 10));
+  const [scopeTab, setScopeTab] = useState("ALL");
+  const [viewMode, setViewMode] = useState<"list" | "kanban">("list");
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editId, setEditId] = useState<string | null>(null);
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [priority, setPriority] = useState<TaskItem["priority"]>("HIGH");
+  const [status, setStatus] = useState<TaskItem["status"]>("TODO");
+  const [assignedToId, setAssignedToId] = useState("");
+  const [projectId, setProjectId] = useState("");
+  const [dueDate, setDueDate] = useState(new Date().toISOString().slice(0, 10));
 
   const { data: tasks = [], isLoading } = useQuery({
     queryKey: ["erp-tasks-hub", activeBranchId, activeFinancialYear],
@@ -141,7 +141,7 @@ export function TasksIndex() {
   const overdueTasks = tasks.filter((t) => t.status !== "DONE" && t.dueDate && String(t.dueDate).slice(0, 10) < todayIso);
   const doneTasks = tasks.filter((t) => t.status === "DONE");
 
-  const displayed = React.useMemo(() => {
+  const displayed = useMemo(() => {
     if (scopeTab === "TODAY") return todayTasks;
     if (scopeTab === "OVERDUE") return overdueTasks;
     if (scopeTab === "DONE") return doneTasks;
@@ -173,7 +173,7 @@ export function TasksIndex() {
     setModalOpen(true);
   };
 
-  const columns = React.useMemo<ColumnDef<TaskItem>[]>(
+  const columns = useMemo<ColumnDef<TaskItem>[]>(
     () => [
       {
         accessorKey: "title",

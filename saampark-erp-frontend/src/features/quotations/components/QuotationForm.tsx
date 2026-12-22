@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useFieldArray, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
@@ -24,7 +24,7 @@ import { useCreateQuotation, useQuotationById, useUpdateQuotation } from "../hoo
 import { QuotationItemRow, type ServiceLookupItem } from "./QuotationItemRow";
 
 export function QuotationForm({ visible, editId, fromInvoiceId, onClose }: { visible: boolean; editId?: string | null; fromInvoiceId?: string | null; onClose: () => void }) {
-  const formRef = React.useRef<HTMLFormElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
   const activeBranchId = useTenantStore((s) => s.activeBranchId);
   const activeSubBranchId = useTenantStore((s) => s.activeSubBranchId);
   const createMut = useCreateQuotation();
@@ -86,7 +86,7 @@ export function QuotationForm({ visible, editId, fromInvoiceId, onClose }: { vis
 
   const { fields, append, remove } = useFieldArray({ control, name: "items" });
 
-  const applySourceInvoice = React.useCallback(
+  const applySourceInvoice = useCallback(
     (invId: string) => {
       const inv = sourceInvoices.find((i) => i.id === invId);
       if (!inv) {
@@ -126,7 +126,7 @@ export function QuotationForm({ visible, editId, fromInvoiceId, onClose }: { vis
     [sourceInvoices, services, activeBranchId, branches, profiles, reset, setValue]
   );
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (!visible) return;
     if (editId && editDetail) {
       const raw = editDetail as unknown as {

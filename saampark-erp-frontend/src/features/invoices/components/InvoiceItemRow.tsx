@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { memo, useMemo, type FC } from "react";
 import {
   useWatch,
   type Control,
@@ -65,7 +65,7 @@ const toNum = (val: unknown): number => {
   return Number.isFinite(n) ? n : 0;
 };
 
-const InvoiceItemRowBase: React.FC<Props> = ({
+const InvoiceItemRowBase: FC<Props> = ({
   index,
   control,
   register,
@@ -81,7 +81,7 @@ const InvoiceItemRowBase: React.FC<Props> = ({
   const currentItem = useWatch({ control, name: `items.${index}` });
 
   // Strictly filter catalog items by the chosen billing category (sourceType)!
-  const catalogOptions = React.useMemo<SearchableOption[]>(() => {
+  const catalogOptions = useMemo<SearchableOption[]>(() => {
     const matchesCategory = (s: InvoiceServiceOpt): boolean => {
       const slug = (s.category?.slug || "").toLowerCase();
       const catName = (s.category?.name || "").toLowerCase();
@@ -261,4 +261,4 @@ const InvoiceItemRowBase: React.FC<Props> = ({
   );
 };
 
-export const InvoiceItemRow = React.memo(InvoiceItemRowBase);
+export const InvoiceItemRow = memo(InvoiceItemRowBase);

@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useCallback, useRef, useState } from "react";
 import { apiClient } from "@/common/utility/apiClient";
 
 export interface PostOfficeItem {
@@ -25,13 +25,13 @@ export interface PincodeLookupResult {
 }
 
 export function usePincodeLookup() {
-  const [loading, setLoading] = React.useState(false);
-  const [error, setError] = React.useState<string | null>(null);
-  const [postOffices, setPostOffices] = React.useState<PostOfficeItem[]>([]);
-  const [policeStations, setPoliceStations] = React.useState<string[]>([]);
-  const lastFetchedRef = React.useRef<string>("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [postOffices, setPostOffices] = useState<PostOfficeItem[]>([]);
+  const [policeStations, setPoliceStations] = useState<string[]>([]);
+  const lastFetchedRef = useRef<string>("");
 
-  const lookup = React.useCallback(async (rawPincode: string): Promise<PincodeLookupResult | null> => {
+  const lookup = useCallback(async (rawPincode: string): Promise<PincodeLookupResult | null> => {
     const pin = rawPincode.replace(/\D/g, "").slice(0, 6);
     if (pin.length !== 6) {
       setError(null);
@@ -70,7 +70,7 @@ export function usePincodeLookup() {
     }
   }, [postOffices.length]);
 
-  const resetLookup = React.useCallback(() => {
+  const resetLookup = useCallback(() => {
     lastFetchedRef.current = "";
     setPostOffices([]);
     setPoliceStations([]);

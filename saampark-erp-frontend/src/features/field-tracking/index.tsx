@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, MapPin, Navigation, Play, Plus, Square } from "lucide-react";
 import { SearchableSelect } from "@/common/components/SearchableSelect";
@@ -36,14 +36,14 @@ interface VisitRow {
 
 export function FieldTrackingIndex() {
   const qc = useQueryClient();
-  const [tab, setTab] = React.useState("sessions");
-  const [routeId, setRouteId] = React.useState<string | null>(null);
-  const [checkInOpen, setCheckInOpen] = React.useState(false);
-  const [vLeadId, setVLeadId] = React.useState("");
-  const [vPurpose, setVPurpose] = React.useState("NEW_PITCH");
-  const [checkOutId, setCheckOutId] = React.useState<string | null>(null);
-  const [vOutcome, setVOutcome] = React.useState("QUOTATION_REQUESTED");
-  const [vRemarks, setVRemarks] = React.useState("");
+  const [tab, setTab] = useState("sessions");
+  const [routeId, setRouteId] = useState<string | null>(null);
+  const [checkInOpen, setCheckInOpen] = useState(false);
+  const [vLeadId, setVLeadId] = useState("");
+  const [vPurpose, setVPurpose] = useState("NEW_PITCH");
+  const [checkOutId, setCheckOutId] = useState<string | null>(null);
+  const [vOutcome, setVOutcome] = useState("QUOTATION_REQUESTED");
+  const [vRemarks, setVRemarks] = useState("");
   const { data: leads = [] } = useQuery({
     queryKey: ["erp-leads", {}],
     queryFn: async () => (await apiClient.get<Array<{ id: string; leadCode: string; businessName: string }>>("/api/crm/leads")).data,

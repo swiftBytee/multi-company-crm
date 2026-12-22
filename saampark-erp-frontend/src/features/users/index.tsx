@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -84,17 +84,17 @@ function matchesRoleBucket(u: DirectoryUserRow, bucket: string): boolean {
 }
 
 export function UsersDirectoryIndex() {
-  const [bucket, setBucket] = React.useState("ALL");
-  const [viewMode, setViewMode] = React.useState<"cards" | "table">("cards");
-  const [search, setSearch] = React.useState("");
-  const [branchFilter, setBranchFilter] = React.useState("");
+  const [bucket, setBucket] = useState("ALL");
+  const [viewMode, setViewMode] = useState<"cards" | "table">("cards");
+  const [search, setSearch] = useState("");
+  const [branchFilter, setBranchFilter] = useState("");
 
   const { data: users = [], isLoading } = useQuery({
     queryKey: ["profiles-users-directory"],
     queryFn: async () => (await apiClient.get<DirectoryUserRow[]>("/api/profiles/users")).data,
   });
 
-  const branchOptions = React.useMemo(() => {
+  const branchOptions = useMemo(() => {
     const map = new Map<string, string>();
     for (const u of users) {
       if (u.employeeProfile?.branch) map.set(u.employeeProfile.branch.id, `${u.employeeProfile.branch.branchCode} — ${u.employeeProfile.branch.name}`);
@@ -102,7 +102,7 @@ export function UsersDirectoryIndex() {
     return Array.from(map.entries()).map(([id, label]) => ({ id, label }));
   }, [users]);
 
-  const filtered = React.useMemo(() => {
+  const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return users.filter((u) => {
       if (!matchesRoleBucket(u, bucket)) return false;

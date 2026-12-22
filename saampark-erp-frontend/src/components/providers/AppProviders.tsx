@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "next-themes";
 import { Toaster } from "sonner";
@@ -8,8 +8,8 @@ import { ConfirmProvider } from "@/common/hooks/useConfirm";
 import { useTenantStore } from "@/store/useTenantStore";
 import { TenantThemeSync } from "./TenantThemeSync";
 
-export function AppProviders({ children }: { children: React.ReactNode }) {
-  const [queryClient] = React.useState(
+export function AppProviders({ children }: { children: ReactNode }) {
+  const [queryClient] = useState(
     () =>
       new QueryClient({
         defaultOptions: {
@@ -24,7 +24,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
   );
 
   const hydrate = useTenantStore((s) => s.hydrate);
-  React.useEffect(() => {
+  useEffect(() => {
     hydrate();
   }, [hydrate]);
 

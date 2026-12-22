@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -58,7 +58,7 @@ const TASK_FLOW: Record<string, string> = {
 export function ProjectDetailPage({ projectId }: { projectId: string }) {
   const qc = useQueryClient();
   const { user, activeRole } = useTenantStore();
-  const [projTab, setProjTab] = React.useState("overview");
+  const [projTab, setProjTab] = useState("overview");
   const isAdmin =
     Boolean(user?.isSuperAdmin) ||
     activeRole?.slug === "super-admin" ||
@@ -87,36 +87,36 @@ export function ProjectDetailPage({ projectId }: { projectId: string }) {
   });
 
   // Inline Milestone composer
-  const [msTitle, setMsTitle] = React.useState("");
-  const [msDue, setMsDue] = React.useState("");
+  const [msTitle, setMsTitle] = useState("");
+  const [msDue, setMsDue] = useState("");
 
   // Inline Task composer
-  const [taskTitle, setTaskTitle] = React.useState("");
-  const [taskAssignee, setTaskAssignee] = React.useState("");
-  const [taskPriority, setTaskPriority] = React.useState("HIGH");
+  const [taskTitle, setTaskTitle] = useState("");
+  const [taskAssignee, setTaskAssignee] = useState("");
+  const [taskPriority, setTaskPriority] = useState("HIGH");
 
   // Inline Team assignment
-  const [assignUserId, setAssignUserId] = React.useState("");
-  const [assignTeamId, setAssignTeamId] = React.useState("");
-  const [assignRole, setAssignRole] = React.useState("Developer");
+  const [assignUserId, setAssignUserId] = useState("");
+  const [assignTeamId, setAssignTeamId] = useState("");
+  const [assignRole, setAssignRole] = useState("Developer");
 
   // Unassign with mandatory reason modal
-  const [unassignId, setUnassignId] = React.useState<string | null>(null);
-  const [unassignReason, setUnassignReason] = React.useState("");
+  const [unassignId, setUnassignId] = useState<string | null>(null);
+  const [unassignReason, setUnassignReason] = useState("");
 
   // Inline Commission setup
-  const [showCommForm, setShowCommForm] = React.useState(false);
-  const [commUserId, setCommUserId] = React.useState("");
-  const [commRoleLabel, setCommRoleLabel] = React.useState("Lead Developer");
-  const [commBasis, setCommBasis] = React.useState<string>("");
-  const [commRate, setCommRate] = React.useState<string>("15");
+  const [showCommForm, setShowCommForm] = useState(false);
+  const [commUserId, setCommUserId] = useState("");
+  const [commRoleLabel, setCommRoleLabel] = useState("Lead Developer");
+  const [commBasis, setCommBasis] = useState<string>("");
+  const [commRate, setCommRate] = useState<string>("15");
 
   // Complete Project + Complimentary Free Offers Modal
-  const [completeModalMode, setCompleteModalMode] = React.useState<"complete" | "add-offer" | null>(null);
+  const [completeModalMode, setCompleteModalMode] = useState<"complete" | "add-offer" | null>(null);
 
   // Live URL / Repo inline edit
-  const [liveUrl, setLiveUrl] = React.useState("");
-  React.useEffect(() => {
+  const [liveUrl, setLiveUrl] = useState("");
+  useEffect(() => {
     if (project?.repoOrLiveUrl !== undefined) setLiveUrl(project.repoOrLiveUrl || "");
   }, [project?.repoOrLiveUrl]);
 
@@ -139,7 +139,7 @@ export function ProjectDetailPage({ projectId }: { projectId: string }) {
   const userOptions = users.map((u) => ({ value: u.id, label: u.fullName, subtitle: u.email }));
   const teamOptions = teams.map((t) => ({ value: t.id, label: t.name }));
 
-  const handleAddMilestone = async (e: React.FormEvent) => {
+  const handleAddMilestone = async (e: FormEvent) => {
     e.preventDefault();
     if (!msTitle.trim()) return;
     try {
@@ -152,7 +152,7 @@ export function ProjectDetailPage({ projectId }: { projectId: string }) {
     }
   };
 
-  const handleAddTask = async (e: React.FormEvent) => {
+  const handleAddTask = async (e: FormEvent) => {
     e.preventDefault();
     if (!taskTitle.trim()) return;
     try {

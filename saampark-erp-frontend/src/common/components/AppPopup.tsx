@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import type { ReactNode } from "react";
 import {
   Dialog,
   DialogContent,
@@ -26,8 +26,8 @@ interface AppPopupProps {
   subtitle?: string;
   size?: keyof typeof sizeMap;
   hideClose?: boolean;
-  children: React.ReactNode;
-  footer?: React.ReactNode;
+  children: ReactNode;
+  footer?: ReactNode;
 }
 
 export function AppPopup({

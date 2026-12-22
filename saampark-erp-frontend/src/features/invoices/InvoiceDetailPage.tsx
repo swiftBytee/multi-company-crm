@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -55,7 +55,7 @@ function formatInr(val: number | string | null | undefined) {
 
 export function InvoiceDetailPage({ invoiceId }: { invoiceId: string }) {
   const confirm = useConfirm();
-  const [tab, setTab] = React.useState("overview");
+  const [tab, setTab] = useState("overview");
   const { data: inv, isLoading, error } = useInvoiceById(invoiceId);
   const { user } = useTenantStore();
   const isSuperAdmin = Boolean(user?.isSuperAdmin);
@@ -63,22 +63,22 @@ export function InvoiceDetailPage({ invoiceId }: { invoiceId: string }) {
   const sendMailMut = useSendInvoiceEmail();
   const reverseMut = useReverseReceipt();
   const settleMut = useSettleInvoice();
-  const [settleOpen, setSettleOpen] = React.useState(false);
-  const [settleAction, setSettleAction] = React.useState<"SEND_REMINDER" | "EXTEND_DUE_DATE" | "SETTLE_DISCOUNT">("SEND_REMINDER");
-  const [settleNewDue, setSettleNewDue] = React.useState("");
-  const [settleWaive, setSettleWaive] = React.useState(0);
-  const [settleNotes, setSettleNotes] = React.useState("");
+  const [settleOpen, setSettleOpen] = useState(false);
+  const [settleAction, setSettleAction] = useState<"SEND_REMINDER" | "EXTEND_DUE_DATE" | "SETTLE_DISCOUNT">("SEND_REMINDER");
+  const [settleNewDue, setSettleNewDue] = useState("");
+  const [settleWaive, setSettleWaive] = useState(0);
+  const [settleNotes, setSettleNotes] = useState("");
 
-  const [emailOpen, setEmailOpen] = React.useState(false);
-  const [emailTo, setEmailTo] = React.useState("");
-  const [emailMsg, setEmailMsg] = React.useState("");
+  const [emailOpen, setEmailOpen] = useState(false);
+  const [emailTo, setEmailTo] = useState("");
+  const [emailMsg, setEmailMsg] = useState("");
 
-  const [editOpen, setEditOpen] = React.useState(false);
+  const [editOpen, setEditOpen] = useState(false);
 
-  const [revReceipt, setRevReceipt] = React.useState<{ id: string; receiptNo: string; amount: number } | null>(null);
-  const [revReason, setRevReason] = React.useState("");
+  const [revReceipt, setRevReceipt] = useState<{ id: string; receiptNo: string; amount: number } | null>(null);
+  const [revReason, setRevReason] = useState("");
 
-  const [payState, setPayState] = React.useState<{
+  const [payState, setPayState] = useState<{
     open: boolean;
     amount?: number | null;
     notes?: string | null;

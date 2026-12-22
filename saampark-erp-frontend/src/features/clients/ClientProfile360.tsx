@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { Fragment, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -105,12 +105,12 @@ function DonutGauge({ paid, due, overdue }: { paid: number; due: number; overdue
 
 export function ClientProfile360({ clientId }: { clientId: string }) {
   const qc = useQueryClient();
-  const [tab, setTab] = React.useState("overview");
-  const [portalOpen, setPortalOpen] = React.useState(false);
-  const [portalEmail, setPortalEmail] = React.useState("");
-  const [portalPass, setPortalPass] = React.useState("");
-  const [portalSendMail, setPortalSendMail] = React.useState(true);
-  const [issuedCreds, setIssuedCreds] = React.useState<{ email: string; password: string; loginUrl: string; emailed: boolean } | null>(null);
+  const [tab, setTab] = useState("overview");
+  const [portalOpen, setPortalOpen] = useState(false);
+  const [portalEmail, setPortalEmail] = useState("");
+  const [portalPass, setPortalPass] = useState("");
+  const [portalSendMail, setPortalSendMail] = useState(true);
+  const [issuedCreds, setIssuedCreds] = useState<{ email: string; password: string; loginUrl: string; emailed: boolean } | null>(null);
 
   const portalMut = useMutation({
     mutationFn: async () =>
@@ -305,10 +305,10 @@ export function ClientProfile360({ clientId }: { clientId: string }) {
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
                   {ld.stageHistory.map((h, idx) => (
-                    <React.Fragment key={h.id}>
+                    <Fragment key={h.id}>
                       {idx > 0 && <ArrowRight size={12} className="text-muted-foreground" />}
                       <span className="px-2 py-1 rounded-sm bg-muted border border-border font-semibold text-[11px]">{h.toStatus.replaceAll("_", " ")} <span className="text-[10px] text-muted-foreground font-mono">({String(h.changedAt).slice(0, 10)})</span></span>
-                    </React.Fragment>
+                    </Fragment>
                   ))}
                 </div>
               </div>

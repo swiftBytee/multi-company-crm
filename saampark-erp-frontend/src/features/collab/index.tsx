@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Calendar, FolderArchive, MessageCircle, Plus, RotateCcw, Send, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
@@ -15,19 +15,19 @@ import { Label } from "@/common/components/ui/label";
 
 export function CollabIndex() {
   const qc = useQueryClient();
-  const [tab, setTab] = React.useState("calendar");
-  const [noteTitle, setNoteTitle] = React.useState("");
-  const [noteBody, setNoteBody] = React.useState("");
+  const [tab, setTab] = useState("calendar");
+  const [noteTitle, setNoteTitle] = useState("");
+  const [noteBody, setNoteBody] = useState("");
 
   // Calendar event composer
-  const [evTitle, setEvTitle] = React.useState("");
-  const [evType, setEvType] = React.useState("MEETING");
-  const [evStart, setEvStart] = React.useState(new Date().toISOString().slice(0, 16));
-  const [evDesc, setEvDesc] = React.useState("");
+  const [evTitle, setEvTitle] = useState("");
+  const [evType, setEvType] = useState("MEETING");
+  const [evStart, setEvStart] = useState(new Date().toISOString().slice(0, 16));
+  const [evDesc, setEvDesc] = useState("");
 
   // Direct message composer
-  const [msgToId, setMsgToId] = React.useState("");
-  const [msgBody, setMsgBody] = React.useState("");
+  const [msgToId, setMsgToId] = useState("");
+  const [msgBody, setMsgBody] = useState("");
 
   const { data: events = [] } = useQuery({
     queryKey: ["collab-events"],

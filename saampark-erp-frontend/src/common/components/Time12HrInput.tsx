@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useMemo } from "react";
 import { Clock, X } from "lucide-react";
 import { parseTime12Hr } from "@/common/utility/timeFormat";
 
@@ -16,7 +16,7 @@ export function Time12HrInput({
   onChange: (next: string) => void;
   disabled?: boolean;
 }) {
-  const parsed = React.useMemo(() => parseTime12Hr(value), [value]);
+  const parsed = useMemo(() => parseTime12Hr(value), [value]);
 
   const hour = parsed?.hour ?? "";
   const minute = parsed?.minute ?? "00";

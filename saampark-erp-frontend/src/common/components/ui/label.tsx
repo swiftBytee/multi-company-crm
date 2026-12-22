@@ -1,7 +1,7 @@
-import * as React from "react";
+import type { LabelHTMLAttributes } from "react";
 import { cn } from "@/common/utility/cn";
 
-export interface LabelProps extends React.LabelHTMLAttributes<HTMLLabelElement> {
+export interface LabelProps extends LabelHTMLAttributes<HTMLLabelElement> {
   required?: boolean;
 }
 

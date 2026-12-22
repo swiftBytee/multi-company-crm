@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Edit3, Plus, UserCheck, X } from "lucide-react";
@@ -30,8 +30,8 @@ interface AdvanceRow { id: string; principalAmount: number | string; monthlyEmiD
 export function HrIndex() {
   const qc = useQueryClient();
   const activeBranchId = useTenantStore((s) => s.activeBranchId);
-  const [tab, setTab] = React.useState("employees");
-  const [empSearch, setEmpSearch] = React.useState("");
+  const [tab, setTab] = useState("employees");
+  const [empSearch, setEmpSearch] = useState("");
 
   const { data: employees = [] } = useQuery({ queryKey: ["hr-employees"], queryFn: async () => (await apiClient.get<EmpRow[]>("/api/hr/employees")).data });
   const { data: depts = [] } = useQuery({ queryKey: ["hr-depts"], queryFn: async () => (await apiClient.get<Array<{ id: string; name: string; code: string; designations: Array<{ id: string; title: string }> }>>("/api/hr/departments")).data });
@@ -44,39 +44,39 @@ export function HrIndex() {
   const { data: users = [] } = useQuery({ queryKey: ["rbac-users"], queryFn: async () => (await apiClient.get<Array<{ id: string; fullName: string; email: string }>>("/api/rbac/users")).data });
 
   // Modals
-  const [empOpen, setEmpOpen] = React.useState(false);
-  const [eUserId, setEUserId] = React.useState("");
-  const [eBranchId, setEBranchId] = React.useState("");
-  const [eSubBranchId, setESubBranchId] = React.useState("");
-  const [eSyncAccess, setESyncAccess] = React.useState(true);
-  const [eType, setEType] = React.useState("FULL_TIME");
-  const [eCat, setECat] = React.useState("FIXED_SALARY");
-  const [eMode, setEMode] = React.useState("OFFICE");
-  const [eDeptId, setEDeptId] = React.useState("");
-  const [eShiftId, setEShiftId] = React.useState("");
-  const [ePin, setEPin] = React.useState("");
-  const [eDoj, setEDoj] = React.useState(new Date().toISOString().slice(0, 10));
+  const [empOpen, setEmpOpen] = useState(false);
+  const [eUserId, setEUserId] = useState("");
+  const [eBranchId, setEBranchId] = useState("");
+  const [eSubBranchId, setESubBranchId] = useState("");
+  const [eSyncAccess, setESyncAccess] = useState(true);
+  const [eType, setEType] = useState("FULL_TIME");
+  const [eCat, setECat] = useState("FIXED_SALARY");
+  const [eMode, setEMode] = useState("OFFICE");
+  const [eDeptId, setEDeptId] = useState("");
+  const [eShiftId, setEShiftId] = useState("");
+  const [ePin, setEPin] = useState("");
+  const [eDoj, setEDoj] = useState(new Date().toISOString().slice(0, 10));
 
-  const [deptName, setDeptName] = React.useState("");
-  const [deptCode, setDeptCode] = React.useState("");
-  const [desigDeptId, setDesigDeptId] = React.useState("");
-  const [desigTitle, setDesigTitle] = React.useState("");
-  const [shiftName, setShiftName] = React.useState("");
-  const [shiftStart, setShiftStart] = React.useState("09:30");
-  const [shiftEnd, setShiftEnd] = React.useState("18:30");
-  const [holTitle, setHolTitle] = React.useState("");
-  const [holDate, setHolDate] = React.useState(new Date().toISOString().slice(0, 10));
-  const [editEmp, setEditEmp] = React.useState<{ id: string; fullName: string; employeeCategory: string; employmentType: string; workMode: string; employmentStatus: string; biometricDevicePin: string } | null>(null);
-  const [leaveOpen, setLeaveOpen] = React.useState(false);
-  const [lTypeId, setLTypeId] = React.useState("");
-  const [lFrom, setLFrom] = React.useState(new Date().toISOString().slice(0, 10));
-  const [lTo, setLTo] = React.useState(new Date().toISOString().slice(0, 10));
-  const [lReason, setLReason] = React.useState("");
-  const [advOpen, setAdvOpen] = React.useState(false);
-  const [advEmpId, setAdvEmpId] = React.useState("");
-  const [advPrincipal, setAdvPrincipal] = React.useState(10000);
-  const [advEmi, setAdvEmi] = React.useState(2000);
-  const [advReason, setAdvReason] = React.useState("");
+  const [deptName, setDeptName] = useState("");
+  const [deptCode, setDeptCode] = useState("");
+  const [desigDeptId, setDesigDeptId] = useState("");
+  const [desigTitle, setDesigTitle] = useState("");
+  const [shiftName, setShiftName] = useState("");
+  const [shiftStart, setShiftStart] = useState("09:30");
+  const [shiftEnd, setShiftEnd] = useState("18:30");
+  const [holTitle, setHolTitle] = useState("");
+  const [holDate, setHolDate] = useState(new Date().toISOString().slice(0, 10));
+  const [editEmp, setEditEmp] = useState<{ id: string; fullName: string; employeeCategory: string; employmentType: string; workMode: string; employmentStatus: string; biometricDevicePin: string } | null>(null);
+  const [leaveOpen, setLeaveOpen] = useState(false);
+  const [lTypeId, setLTypeId] = useState("");
+  const [lFrom, setLFrom] = useState(new Date().toISOString().slice(0, 10));
+  const [lTo, setLTo] = useState(new Date().toISOString().slice(0, 10));
+  const [lReason, setLReason] = useState("");
+  const [advOpen, setAdvOpen] = useState(false);
+  const [advEmpId, setAdvEmpId] = useState("");
+  const [advPrincipal, setAdvPrincipal] = useState(10000);
+  const [advEmi, setAdvEmi] = useState(2000);
+  const [advReason, setAdvReason] = useState("");
 
   const updateEmpMut = useMutation({
     mutationFn: async () => {

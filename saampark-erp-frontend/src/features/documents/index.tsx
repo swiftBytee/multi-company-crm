@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Award, Ban, Copy, ExternalLink, Plus, Printer } from "lucide-react";
@@ -54,10 +54,10 @@ export function DocumentsIndex() {
   const qc = useQueryClient();
   const confirm = useConfirm();
   const activeBranchId = useTenantStore((s) => s.activeBranchId);
-  const [tab, setTab] = React.useState("certs");
-  const [printCertId, setPrintCertId] = React.useState<string | null>(null);
-  const [printIdCardId, setPrintIdCardId] = React.useState<string | null>(null);
-  const [printLetterId, setPrintLetterId] = React.useState<string | null>(null);
+  const [tab, setTab] = useState("certs");
+  const [printCertId, setPrintCertId] = useState<string | null>(null);
+  const [printIdCardId, setPrintIdCardId] = useState<string | null>(null);
+  const [printLetterId, setPrintLetterId] = useState<string | null>(null);
 
   const { data: idCards = [] } = useQuery({
     queryKey: ["doc-id-cards"],
@@ -91,27 +91,27 @@ export function DocumentsIndex() {
     queryFn: async () => (await apiClient.get<Array<{ id: string; name: string }>>("/api/org/branches")).data,
   });
 
-  const [modal, setModal] = React.useState<"id" | "cert" | "letter" | null>(null);
-  const [empId, setEmpId] = React.useState("");
-  const [allowOverride, setAllowOverride] = React.useState(false);
+  const [modal, setModal] = useState<"id" | "cert" | "letter" | null>(null);
+  const [empId, setEmpId] = useState("");
+  const [allowOverride, setAllowOverride] = useState(false);
 
   // Real Client Purchase Certificate form state
-  const [clientId, setClientId] = React.useState("");
-  const [selectedPurchaseKey, setSelectedPurchaseKey] = React.useState("");
-  const [projectId, setProjectId] = React.useState("");
-  const [engagementId, setEngagementId] = React.useState("");
-  const [certTitle, setCertTitle] = React.useState("Certificate of Service & Product Delivery");
-  const [certSummary, setCertSummary] = React.useState("");
-  const [certValidUntil, setCertValidUntil] = React.useState("");
+  const [clientId, setClientId] = useState("");
+  const [selectedPurchaseKey, setSelectedPurchaseKey] = useState("");
+  const [projectId, setProjectId] = useState("");
+  const [engagementId, setEngagementId] = useState("");
+  const [certTitle, setCertTitle] = useState("Certificate of Service & Product Delivery");
+  const [certSummary, setCertSummary] = useState("");
+  const [certValidUntil, setCertValidUntil] = useState("");
 
-  const [ltrType, setLtrType] = React.useState("OFFER_LETTER");
-  const [ltrName, setLtrName] = React.useState("");
-  const [ltrSubject, setLtrSubject] = React.useState("");
-  const [ltrBody, setLtrBody] = React.useState("<p>Official letter content.</p>");
+  const [ltrType, setLtrType] = useState("OFFER_LETTER");
+  const [ltrName, setLtrName] = useState("");
+  const [ltrSubject, setLtrSubject] = useState("");
+  const [ltrBody, setLtrBody] = useState("<p>Official letter content.</p>");
 
   const { data: clientPurchases } = useBillableSources(modal === "cert" && clientId ? clientId : null);
 
-  const purchasedOptions = React.useMemo<SearchableOption[]>(() => {
+  const purchasedOptions = useMemo<SearchableOption[]>(() => {
     if (!clientPurchases) return [];
     const projs: SearchableOption[] = clientPurchases.projects.map((p) => ({
       value: `PRJ:${p.id}`,
@@ -221,7 +221,7 @@ export function DocumentsIndex() {
 
   const openVerify = (token: string) => window.open(`/public/verify?token=${encodeURIComponent(token)}`, "_blank", "noopener,noreferrer");
 
-  const certColumns = React.useMemo<ColumnDef<ClientCertRow>[]>(
+  const certColumns = useMemo<ColumnDef<ClientCertRow>[]>(
     () => [
       {
         accessorKey: "certificateNo",

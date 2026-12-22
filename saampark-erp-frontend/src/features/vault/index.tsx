@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Copy, ExternalLink, Eye, EyeOff, KeyRound, Lock, Plus, ShieldAlert, ShieldCheck } from "lucide-react";
@@ -52,10 +52,10 @@ export function SecretsVaultIndex() {
   const confirm = useConfirm();
   const isSuperAdmin = useTenantStore((s) => Boolean(s.user?.isSuperAdmin));
 
-  const [revealedIds, setRevealedIds] = React.useState<Record<string, boolean>>({});
-  const [modalOpen, setModalOpen] = React.useState(false);
-  const [editId, setEditId] = React.useState<string | null>(null);
-  const [form, setForm] = React.useState({
+  const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editId, setEditId] = useState<string | null>(null);
+  const [form, setForm] = useState({
     title: "",
     category: "PROJECT_CREDENTIAL",
     platform: "",
@@ -147,7 +147,7 @@ export function SecretsVaultIndex() {
     toast.success(`${label} copied`);
   };
 
-  const columns = React.useMemo<ColumnDef<VaultRow>[]>(
+  const columns = useMemo<ColumnDef<VaultRow>[]>(
     () => [
       {
         accessorKey: "title",

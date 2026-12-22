@@ -1,11 +1,11 @@
 "use client";
 
-import * as React from "react";
+import { forwardRef, type TextareaHTMLAttributes } from "react";
 import { cn } from "@/common/utility/cn";
 
-export type TextareaProps = React.TextareaHTMLAttributes<HTMLTextAreaElement>;
+export type TextareaProps = TextareaHTMLAttributes<HTMLTextAreaElement>;
 
-export const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(
+export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(
   ({ className, ...props }, ref) => (
     <textarea
       ref={ref}

@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useMemo } from "react";
 import Link from "next/link";
 import type { ColumnDef } from "@tanstack/react-table";
 import { ExternalLink } from "lucide-react";
@@ -20,7 +20,7 @@ export function ClientTable({
   onEdit: (c: ClientRecord) => void;
   onDelete: (c: ClientRecord) => void;
 }) {
-  const columns = React.useMemo<ColumnDef<ClientRecord>[]>(
+  const columns = useMemo<ColumnDef<ClientRecord>[]>(
     () => [
       {
         accessorKey: "companyName",

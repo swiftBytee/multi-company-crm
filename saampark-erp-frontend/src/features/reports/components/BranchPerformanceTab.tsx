@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { Building2, DollarSign, TrendingDown, TrendingUp, Wallet } from "lucide-react";
@@ -32,8 +32,8 @@ interface BranchPerfResponse {
 
 export function BranchPerformanceTab({ from, to }: { from?: string; to?: string }) {
   const { activeBranchId, activeSubBranchId, activeFinancialYear } = useTenantStore();
-  const [branchFilter, setBranchFilter] = React.useState("");
-  const [subBranchFilter, setSubBranchFilter] = React.useState("");
+  const [branchFilter, setBranchFilter] = useState("");
+  const [subBranchFilter, setSubBranchFilter] = useState("");
 
   const { data: branches = [] } = useQuery({
     queryKey: ["topbar-branches"],

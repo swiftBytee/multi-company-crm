@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { memo, type FC } from "react";
 import { useWatch, type Control, type UseFormRegister, type UseFormSetValue } from "react-hook-form";
 import { Trash2 } from "lucide-react";
 import { FormSearchableSelect } from "@/common/components/FormSearchableSelect";
@@ -32,7 +32,7 @@ const toNum = (v: unknown) => {
   return Number.isFinite(n) ? n : 0;
 };
 
-const QuotationItemRowBase: React.FC<Props> = ({
+const QuotationItemRowBase: FC<Props> = ({
   index,
   control,
   register,
@@ -130,4 +130,4 @@ const QuotationItemRowBase: React.FC<Props> = ({
   );
 };
 
-export const QuotationItemRow = React.memo(QuotationItemRowBase);
+export const QuotationItemRow = memo(QuotationItemRowBase);

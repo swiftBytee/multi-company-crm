@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Pin, Plus, StickyNote } from "lucide-react";
 import { toast } from "sonner";
@@ -30,9 +30,9 @@ export function ProfileNotesSection({
   notes: ProfileNoteItem[];
 }) {
   const qc = useQueryClient();
-  const [noteText, setNoteText] = React.useState("");
-  const [visibility, setVisibility] = React.useState<"ADMIN_ONLY" | "VISIBLE_TO_SUBJECT">("ADMIN_ONLY");
-  const [isPinned, setIsPinned] = React.useState(false);
+  const [noteText, setNoteText] = useState("");
+  const [visibility, setVisibility] = useState<"ADMIN_ONLY" | "VISIBLE_TO_SUBJECT">("ADMIN_ONLY");
+  const [isPinned, setIsPinned] = useState(false);
 
   const addMut = useMutation({
     mutationFn: async () =>

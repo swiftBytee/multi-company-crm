@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Camera, Check, CheckCircle2, Clock, Crosshair, MapPin, Upload, X } from "lucide-react";
 import { toast } from "sonner";
@@ -26,23 +26,23 @@ interface DailyRow {
 
 export function AttendanceIndex() {
   const qc = useQueryClient();
-  const videoRef = React.useRef<HTMLVideoElement>(null);
-  const streamRef = React.useRef<MediaStream | null>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
 
-  const [cameraOn, setCameraOn] = React.useState(false);
-  const [selfieBlob, setSelfieBlob] = React.useState<File | null>(null);
-  const [previewUrl, setPreviewUrl] = React.useState<string>("");
-  const [coords, setCoords] = React.useState<{ lat: number; lng: number; acc: number } | null>(null);
-  const [punchType, setPunchType] = React.useState("CHECK_IN");
-  const [workContext, setWorkContext] = React.useState("OFFICE");
+  const [cameraOn, setCameraOn] = useState(false);
+  const [selfieBlob, setSelfieBlob] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string>("");
+  const [coords, setCoords] = useState<{ lat: number; lng: number; acc: number } | null>(null);
+  const [punchType, setPunchType] = useState("CHECK_IN");
+  const [workContext, setWorkContext] = useState("OFFICE");
 
   const { user, activeRole } = useTenantStore();
   const isAdmin = Boolean(user?.isSuperAdmin) || ["super-admin", "admin", "hr-manager"].includes(activeRole?.slug || "");
-  const [regOpen, setRegOpen] = React.useState(false);
-  const [regDate, setRegDate] = React.useState(new Date().toISOString().slice(0, 10));
-  const [regIn, setRegIn] = React.useState("09:30");
-  const [regOut, setRegOut] = React.useState("18:30");
-  const [regReason, setRegReason] = React.useState("");
+  const [regOpen, setRegOpen] = useState(false);
+  const [regDate, setRegDate] = useState(new Date().toISOString().slice(0, 10));
+  const [regIn, setRegIn] = useState("09:30");
+  const [regOut, setRegOut] = useState("18:30");
+  const [regReason, setRegReason] = useState("");
 
   const { data: regularizations = [] } = useQuery({
     queryKey: ["hr-regularizations"],
@@ -67,13 +67,13 @@ export function AttendanceIndex() {
     queryFn: async () => (await apiClient.get<DailyRow[]>("/api/hr/attendance/daily")).data,
   });
 
-  const stopCamera = React.useCallback(() => {
+  const stopCamera = useCallback(() => {
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
     setCameraOn(false);
   }, []);
 
-  React.useEffect(() => () => stopCamera(), [stopCamera]);
+  useEffect(() => () => stopCamera(), [stopCamera]);
 
   const startCamera = async () => {
     try {

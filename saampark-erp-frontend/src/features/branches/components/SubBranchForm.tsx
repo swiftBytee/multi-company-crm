@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useEffect, useRef } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Crosshair } from "lucide-react";
@@ -37,7 +37,7 @@ export function SubBranchForm({
   branches: BranchRecord[];
   onClose: () => void;
 }) {
-  const formRef = React.useRef<HTMLFormElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
   const createMut = useCreateSubBranch();
   const updateMut = useUpdateSubBranch();
   const isAdd = mode === "Add";
@@ -50,7 +50,7 @@ export function SubBranchForm({
 
   const useParentGeofence = watch("useParentGeofence");
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (!visible) return;
     if (isAdd || !record) {
       reset({

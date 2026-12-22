@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -63,24 +63,24 @@ export function InvoicesIndex() {
   const router = useRouter();
   const params = useSearchParams();
   const confirm = useConfirm();
-  const [filterTab, setFilterTab] = React.useState("ALL");
+  const [filterTab, setFilterTab] = useState("ALL");
 
   // Fetch all invoices once so KPI cards & tab counts stay accurate and instant
   const activeFinancialYear = useTenantStore((s) => s.activeFinancialYear);
   const { data = [], isLoading } = useInvoices({ financialYear: activeFinancialYear });
   const cancelMut = useCancelInvoice();
 
-  const [formOpen, setFormOpen] = React.useState(false);
-  const [editId, setEditId] = React.useState<string | null>(null);
-  const [prefill, setPrefill] = React.useState<InvoicePrefill | null>(null);
-  const [receiptState, setReceiptState] = React.useState<{
+  const [formOpen, setFormOpen] = useState(false);
+  const [editId, setEditId] = useState<string | null>(null);
+  const [prefill, setPrefill] = useState<InvoicePrefill | null>(null);
+  const [receiptState, setReceiptState] = useState<{
     invoice: InvoiceRecord;
     amount?: number | null;
     notes?: string | null;
   } | null>(null);
-  const [printId, setPrintId] = React.useState<string | null>(null);
+  const [printId, setPrintId] = useState<string | null>(null);
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (params.get("new") !== "1") return;
     setPrefill({
       sourceType: (params.get("sourceType") as InvoiceFormValues["sourceType"]) || "DIRECT",
@@ -94,7 +94,7 @@ export function InvoicesIndex() {
     router.replace("/invoices");
   }, [params, router]);
 
-  const enriched = React.useMemo<EnrichedInvoice[]>(
+  const enriched = useMemo<EnrichedInvoice[]>(
     () =>
       data.map((inv) => ({
         ...inv,
@@ -108,20 +108,20 @@ export function InvoicesIndex() {
   );
 
   // Executive KPIs across non-cancelled invoices
-  const activeInvoices = React.useMemo(() => enriched.filter((i) => i.status !== "CANCELLED"), [enriched]);
+  const activeInvoices = useMemo(() => enriched.filter((i) => i.status !== "CANCELLED"), [enriched]);
   const totalInvoiced = Math.round(activeInvoices.reduce((s, i) => s + Number(i.grandTotal || 0), 0));
   const totalCollected = Math.round(activeInvoices.reduce((s, i) => s + Number(i.amountPaid || 0), 0));
   const totalReceivable = Math.round(activeInvoices.reduce((s, i) => s + Number(i.balanceDue || 0), 0));
   const overdueDueNowTotal = Math.round(activeInvoices.reduce((s, i) => s + i.planSummary.overdueAmountNow, 0));
   const futureEmiTotal = Math.round(activeInvoices.reduce((s, i) => s + i.planSummary.futureScheduledAmount, 0));
-  const emiInvoices = React.useMemo(() => enriched.filter((i) => i.planSummary.isEmiOrSplit), [enriched]);
-  const overdueInvoices = React.useMemo(() => activeInvoices.filter((i) => i.planSummary.isInvoiceOverdue), [activeInvoices]);
+  const emiInvoices = useMemo(() => enriched.filter((i) => i.planSummary.isEmiOrSplit), [enriched]);
+  const overdueInvoices = useMemo(() => activeInvoices.filter((i) => i.planSummary.isInvoiceOverdue), [activeInvoices]);
   const gstCount = enriched.filter((i) => i.billingType === "GST").length;
   const nonGstCount = enriched.filter((i) => i.billingType === "NON_GST").length;
   const referredCount = enriched.filter((i) => i.isReferred).length;
   const overallColPct = totalInvoiced > 0 ? Math.round((totalCollected / totalInvoiced) * 100) : 0;
 
-  const displayedRows = React.useMemo(() => {
+  const displayedRows = useMemo(() => {
     if (filterTab === "EMI") return emiInvoices;
     if (filterTab === "OVERDUE") return overdueInvoices;
     if (filterTab === "GST") return enriched.filter((i) => i.billingType === "GST");
@@ -130,7 +130,7 @@ export function InvoicesIndex() {
     return enriched;
   }, [enriched, emiInvoices, overdueInvoices, filterTab]);
 
-  const handleCancel = React.useCallback(
+  const handleCancel = useCallback(
     async (inv: InvoiceRecord) => {
       const ok = await confirm({
         title: `Cancel Invoice ${inv.invoiceNo}?`,
@@ -148,7 +148,7 @@ export function InvoicesIndex() {
     [confirm, cancelMut]
   );
 
-  const columns = React.useMemo<ColumnDef<EnrichedInvoice>[]>(
+  const columns = useMemo<ColumnDef<EnrichedInvoice>[]>(
     () => [
       {
         accessorKey: "invoiceNo",

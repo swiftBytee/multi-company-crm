@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -52,20 +52,20 @@ const PERM_KEYS = ["canView", "canCreate", "canEdit", "canDelete", "canApprove"]
 
 export function RbacIndex() {
   const qc = useQueryClient();
-  const [tab, setTab] = React.useState("matrix");
-  const [selectedRoleId, setSelectedRoleId] = React.useState("");
-  const [matrix, setMatrix] = React.useState<PermRow[]>([]);
-  const [loadingMatrix, setLoadingMatrix] = React.useState(false);
+  const [tab, setTab] = useState("matrix");
+  const [selectedRoleId, setSelectedRoleId] = useState("");
+  const [matrix, setMatrix] = useState<PermRow[]>([]);
+  const [loadingMatrix, setLoadingMatrix] = useState(false);
 
   // Team create modal state
-  const [teamModalOpen, setTeamModalOpen] = React.useState(false);
-  const [teamName, setTeamName] = React.useState("");
-  const [teamDesc, setTeamDesc] = React.useState("");
-  const [teamMemberIds, setTeamMemberIds] = React.useState<string[]>([]);
-  const [teamLeadId, setTeamLeadId] = React.useState("");
-  const [branchAccessUser, setBranchAccessUser] = React.useState<TenantUserRow | null>(null);
-  const [overrideUser, setOverrideUser] = React.useState<TenantUserRow | null>(null);
-  const [presetSlug, setPresetSlug] = React.useState("");
+  const [teamModalOpen, setTeamModalOpen] = useState(false);
+  const [teamName, setTeamName] = useState("");
+  const [teamDesc, setTeamDesc] = useState("");
+  const [teamMemberIds, setTeamMemberIds] = useState<string[]>([]);
+  const [teamLeadId, setTeamLeadId] = useState("");
+  const [branchAccessUser, setBranchAccessUser] = useState<TenantUserRow | null>(null);
+  const [overrideUser, setOverrideUser] = useState<TenantUserRow | null>(null);
+  const [presetSlug, setPresetSlug] = useState("");
 
   const { data: presets = [] } = useQuery({
     queryKey: ["rbac-presets"],
@@ -90,7 +90,7 @@ export function RbacIndex() {
       (await apiClient.get<Array<{ id: string; name: string; description?: string | null; members: Array<{ isLead: boolean; user: { id: string; fullName: string } }> }>>("/api/rbac/teams")).data,
   });
 
-  const roleOptions = React.useMemo(
+  const roleOptions = useMemo(
     () =>
       roles.map((r) => ({
         value: r.id,
@@ -105,7 +105,7 @@ export function RbacIndex() {
   const selectedRole = roles.find((r) => r.id === selectedRoleId) ?? null;
 
   // Auto-load permissions immediately whenever the user picks a role from the searchable dropdown
-  React.useEffect(() => {
+  useEffect(() => {
     if (!selectedRoleId || modules.length === 0) {
       setMatrix([]);
       return;

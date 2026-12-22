@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Lock, Mail, Palette, Plus, Ruler, Send, Settings as SettingsIcon, Trash2 } from "lucide-react";
@@ -21,7 +21,7 @@ const BillingStudioTab = dynamic(
 
 export function SettingsIndex() {
   const qc = useQueryClient();
-  const [tab, setTab] = React.useState("billing");
+  const [tab, setTab] = useState("billing");
 
   const { data: branches = [] } = useQuery({
     queryKey: ["settings-branches"],
@@ -34,22 +34,23 @@ export function SettingsIndex() {
   });
 
   // Theme state
-  const [primaryHex, setPrimaryHex] = React.useState("#2563eb");
-  const [sidebarBgHex, setSidebarBgHex] = React.useState("#0a1128");
-  const [accentHex, setAccentHex] = React.useState("#6366f1");
-  const [scopeBranchId, setScopeBranchId] = React.useState("");
+  const [primaryHex, setPrimaryHex] = useState("#2563eb");
+  const [sidebarBgHex, setSidebarBgHex] = useState("#0a1128");
+  const [accentHex, setAccentHex] = useState("#6366f1");
+  const [scopeBranchId, setScopeBranchId] = useState("");
 
   // SMTP state
-  const [smtpPurpose, setSmtpPurpose] = React.useState("DEFAULT");
-  const [smtpHost, setSmtpHost] = React.useState("smtp.hostinger.com");
-  const [smtpPort, setSmtpPort] = React.useState(587);
-  const [smtpUser, setSmtpUser] = React.useState("");
-  const [smtpPass, setSmtpPass] = React.useState("");
-  const [smtpFrom, setSmtpFrom] = React.useState("");
-  const [testTo, setTestTo] = React.useState("");
-  const [unitName, setUnitName] = React.useState("");
-  const [unitCode, setUnitCode] = React.useState("");
-  const [minDmMonths, setMinDmMonths] = React.useState(3);
+  const [smtpPurpose, setSmtpPurpose] = useState("DEFAULT");
+  const [smtpHost, setSmtpHost] = useState("smtp.hostinger.com");
+  const [smtpPort, setSmtpPort] = useState(587);
+  const [smtpUser, setSmtpUser] = useState("");
+  const [smtpPass, setSmtpPass] = useState("");
+  const [smtpFrom, setSmtpFrom] = useState("");
+  const [testTo, setTestTo] = useState("");
+  const [unitName, setUnitName] = useState("");
+  const [unitCode, setUnitCode] = useState("");
+  const [minDmMonths, setMinDmMonths] = useState(3);
+  const [kycPolicy, setKycPolicy] = useState<"SOFT_WARNING" | "HARD_BLOCK">("HARD_BLOCK");
 
   const { data: units = [] } = useQuery({
     queryKey: ["org-units"],
@@ -57,10 +58,11 @@ export function SettingsIndex() {
   });
   const { data: genSettings } = useQuery({
     queryKey: ["org-gen-settings"],
-    queryFn: async () => (await apiClient.get<{ clientLeadsMinDmMonths?: number } | null>("/api/org/settings")).data,
+    queryFn: async () => (await apiClient.get<{ clientLeadsMinDmMonths?: number; kycPayoutPolicy?: "SOFT_WARNING" | "HARD_BLOCK" } | null>("/api/org/settings")).data,
   });
-  React.useEffect(() => {
+  useEffect(() => {
     if (genSettings?.clientLeadsMinDmMonths) setMinDmMonths(genSettings.clientLeadsMinDmMonths);
+    if (genSettings?.kycPayoutPolicy) setKycPolicy(genSettings.kycPayoutPolicy);
   }, [genSettings]);
 
   const saveTheme = async () => {
@@ -262,6 +264,46 @@ export function SettingsIndex() {
                 <Input type="number" min={1} max={60} value={minDmMonths} onChange={(e) => setMinDmMonths(Math.max(1, Number(e.target.value) || 1))} className="w-40" />
               </div>
               <Button size="sm" onClick={async () => { try { await apiClient.put("/api/org/settings", { clientLeadsMinDmMonths: minDmMonths }); qc.invalidateQueries({ queryKey: ["org-gen-settings"] }); toast.success(`Threshold set to ${minDmMonths} DM months`); } catch (e) { toast.error(e instanceof Error ? e.message : "Failed"); } }}>Save Threshold</Button>
+            </CardContent>
+          </Card>
+
+          <Card className="lg:col-span-2">
+            <CardHeader>
+              <CardTitle className="inline-flex items-center gap-1.5"><Lock size={15} className="text-rose-600" /> Unverified Team KYC Payout Policy (Payroll &amp; Commissions)</CardTitle>
+              <CardDescription>Choose whether unverified KYC shows a soft warning banner only or hard-blocks salary &amp; commission disbursement until Admin/SuperAdmin verifies KYC.</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setKycPolicy("HARD_BLOCK")}
+                  className={`p-3 rounded-sm border text-left cursor-pointer space-y-1 ${kycPolicy === "HARD_BLOCK" ? "border-rose-500 bg-rose-50/70 dark:bg-rose-950/30" : "border-border"}`}
+                >
+                  <p className="font-extrabold text-foreground">HARD BLOCK + Warning Banner (Recommended)</p>
+                  <p className="text-muted-foreground">Blocks Payroll Disbursement &amp; Commission Paid actions for unverified staff until KYC is approved (SuperAdmin can override if urgent).</p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setKycPolicy("SOFT_WARNING")}
+                  className={`p-3 rounded-sm border text-left cursor-pointer space-y-1 ${kycPolicy === "SOFT_WARNING" ? "border-amber-500 bg-amber-50/70 dark:bg-amber-950/30" : "border-border"}`}
+                >
+                  <p className="font-extrabold text-foreground">SOFT WARNING Only</p>
+                  <p className="text-muted-foreground">Displays visible amber KYC warning banners on Payroll &amp; Commissions while allowing disbursement without blocking.</p>
+                </button>
+              </div>
+              <Button
+                size="sm"
+                onClick={async () => {
+                  try {
+                    await apiClient.put("/api/org/settings", { kycPayoutPolicy: kycPolicy });
+                    qc.invalidateQueries({ queryKey: ["org-gen-settings"] });
+                    qc.invalidateQueries({ queryKey: ["kyc-review-queue"] });
+                    toast.success(`KYC Payout Policy saved: ${kycPolicy.replaceAll("_", " ")}`);
+                  } catch (e) { toast.error(e instanceof Error ? e.message : "Failed"); }
+                }}
+              >
+                Save KYC Payout Policy
+              </Button>
             </CardContent>
           </Card>
         </div>

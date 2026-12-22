@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { MessageCircle, Send } from "lucide-react";
 import { toast } from "sonner";
@@ -16,17 +16,17 @@ interface MsgRow { id: string; direction: "INBOUND" | "OUTBOUND"; body: string |
 
 export function WhatsappIndex() {
   const qc = useQueryClient();
-  const [tab, setTab] = React.useState("inbox");
-  const [activeId, setActiveId] = React.useState<string | null>(null);
-  const [text, setText] = React.useState("");
+  const [tab, setTab] = useState("inbox");
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [text, setText] = useState("");
 
   // WABA config form
-  const [phoneNumberId, setPhoneNumberId] = React.useState("");
-  const [wabaBusinessId, setWabaBusinessId] = React.useState("");
-  const [displayPhone, setDisplayPhone] = React.useState("");
-  const [accessToken, setAccessToken] = React.useState("");
-  const [verifyToken, setVerifyToken] = React.useState("saampark-wa-verify-2026");
-  const [retentionDays, setRetentionDays] = React.useState(90);
+  const [phoneNumberId, setPhoneNumberId] = useState("");
+  const [wabaBusinessId, setWabaBusinessId] = useState("");
+  const [displayPhone, setDisplayPhone] = useState("");
+  const [accessToken, setAccessToken] = useState("");
+  const [verifyToken, setVerifyToken] = useState("saampark-wa-verify-2026");
+  const [retentionDays, setRetentionDays] = useState(90);
 
   const { data: convos = [] } = useQuery({ queryKey: ["wa-convos"], queryFn: async () => (await apiClient.get<ConvoRow[]>("/api/whatsapp/conversations")).data });
   const { data: messages = [] } = useQuery({

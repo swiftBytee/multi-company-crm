@@ -1,13 +1,13 @@
 "use client";
 
-import * as React from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Eye, MoreVertical, Pencil, Trash2 } from "lucide-react";
 import { Button } from "./ui/button";
 
 export interface ExtraAction {
   label: string;
-  icon: React.ReactNode;
+  icon: ReactNode;
   onClick: () => void;
   title?: string;
   className?: string;
@@ -26,10 +26,10 @@ export function RowActions({
   disableDelete?: boolean;
   extraActions?: ExtraAction[];
 }) {
-  const [open, setOpen] = React.useState(false);
-  const btnRef = React.useRef<HTMLButtonElement>(null);
-  const menuRef = React.useRef<HTMLDivElement>(null);
-  const [coords, setCoords] = React.useState<{ top: number; left: number }>({ top: 0, left: 0 });
+  const [open, setOpen] = useState(false);
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [coords, setCoords] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
 
   const items: Array<ExtraAction & { danger?: boolean }> = [];
   if (onView) items.push({ label: "View Details", icon: <Eye size={13} className="text-primary" />, onClick: onView });
@@ -42,7 +42,7 @@ export function RowActions({
     items.push({ label: "Delete", icon: <Trash2 size={13} className="text-rose-600" />, onClick: onDelete, danger: true });
   }
 
-  const updatePos = React.useCallback(() => {
+  const updatePos = useCallback(() => {
     const el = btnRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
@@ -54,7 +54,7 @@ export function RowActions({
     setCoords({ top, left });
   }, [items.length]);
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (!open) return;
     updatePos();
     const onDocClick = (e: MouseEvent) => {

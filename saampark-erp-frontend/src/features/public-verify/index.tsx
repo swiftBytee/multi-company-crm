@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   Award,
@@ -353,16 +353,16 @@ export function PublicVerifyIndex() {
   const type = params.get("type") || "";
   const hasQuery = Boolean(token || id);
 
-  const [lookupInput, setLookupInput] = React.useState(id || token || "");
-  const [showLookupBar, setShowLookupBar] = React.useState(!hasQuery);
+  const [lookupInput, setLookupInput] = useState(id || token || "");
+  const [showLookupBar, setShowLookupBar] = useState(!hasQuery);
 
-  const [state, setState] = React.useState<{ loading: boolean; data: VerifyResult | null; error: string }>({
+  const [state, setState] = useState<{ loading: boolean; data: VerifyResult | null; error: string }>({
     loading: hasQuery,
     data: null,
     error: "",
   });
 
-  React.useEffect(() => {
+  useEffect(() => {
     setLookupInput(id || token || "");
     if (!token && !id) {
       setState({ loading: false, data: null, error: "" });
@@ -385,7 +385,7 @@ export function PublicVerifyIndex() {
       );
   }, [token, id, type]);
 
-  const handleManualVerify = (e: React.FormEvent) => {
+  const handleManualVerify = (e: FormEvent) => {
     e.preventDefault();
     const cleaned = lookupInput.trim();
     if (!cleaned) return toast.error("Enter a Document Number or Verification Token");

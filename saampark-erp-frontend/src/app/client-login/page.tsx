@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { KeyRound, Lock, Mail, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
@@ -19,11 +19,11 @@ import {
 export default function ClientLoginPage() {
   const router = useRouter();
   const setSession = useTenantStore((s) => s.setSession);
-  const [email, setEmail] = React.useState("");
-  const [password, setPassword] = React.useState("");
-  const [loading, setLoading] = React.useState(false);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [loading, setLoading] = useState(false);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!email.includes("@") || password.length < 4) {
       toast.error("Enter your valid client portal email and password");

@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { Suspense, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
@@ -43,13 +43,13 @@ function SidebarInner() {
   const searchString = searchParams?.toString() ?? "";
   const isMobile = useIsMobile();
   const { isSidebarCollapsed, isMobileDrawerOpen, toggleSidebar, setMobileDrawerOpen } = useUIStore();
-  const { user, activeRole, company, canViewModule } = useTenantStore();
+  const { user, activeRole, company, permissions, canViewModule } = useTenantStore();
   const { data: privateLeadsAccess } = useQuery({
     queryKey: ["client-private-leads-access", user?.linkedClientId],
     enabled: Boolean(user?.linkedClientId),
     queryFn: async () => (await apiClient.get<{ eligible: boolean }>("/api/client-leads/access-status")).data,
   });
-  const [openMenus, setOpenMenus] = React.useState<Record<string, boolean>>({
+  const [openMenus, setOpenMenus] = useState<Record<string, boolean>>({
     CRM: true,
     "Sales & Billing": true,
     Services: true,
@@ -60,7 +60,7 @@ function SidebarInner() {
   const showLabels = isMobile || !isSidebarCollapsed;
   const widthClass = isMobile ? "w-[280px]" : isSidebarCollapsed ? "w-16" : "w-64";
 
-  const visibleItems = React.useMemo(
+  const visibleItems = useMemo(
     () =>
       ERP_NAV_ITEMS.filter((item) => {
         if (item.subItems?.length) {
@@ -68,7 +68,7 @@ function SidebarInner() {
         }
         return canViewModule(item.moduleCode);
       }),
-    [canViewModule]
+    [canViewModule, user, activeRole, company, permissions]
   );
 
   const toggleMenu = (key: string) => {
@@ -343,8 +343,8 @@ function SidebarInner() {
 
 export function Sidebar() {
   return (
-    <React.Suspense fallback={null}>
+    <Suspense fallback={null}>
       <SidebarInner />
-    </React.Suspense>
+    </Suspense>
   );
 }

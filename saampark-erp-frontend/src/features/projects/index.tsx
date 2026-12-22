@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
@@ -37,7 +37,7 @@ export function ProjectsIndex() {
   const perm = useModulePermission("PROJECTS");
   const activeBranchId = useTenantStore((s) => s.activeBranchId);
   const activeSubBranchId = useTenantStore((s) => s.activeSubBranchId);
-  const [tab, setTab] = React.useState("projects");
+  const [tab, setTab] = useState("projects");
 
   const activeFinancialYear = useTenantStore((s) => s.activeFinancialYear);
   const { data: projects = [], isLoading } = useProjects(activeFinancialYear);
@@ -61,37 +61,37 @@ export function ProjectsIndex() {
   const createProj = useCreateProject();
   const updateProj = useUpdateProject();
   const deleteProj = useDeleteProject();
-  const [editProj, setEditProj] = React.useState<{ id: string; title: string; deadlineDate: string; repoOrLiveUrl: string } | null>(null);
-  const [completeState, setCompleteState] = React.useState<{ mode: "complete" | "add-offer"; project: ProjectRecord } | null>(null);
+  const [editProj, setEditProj] = useState<{ id: string; title: string; deadlineDate: string; repoOrLiveUrl: string } | null>(null);
+  const [completeState, setCompleteState] = useState<{ mode: "complete" | "add-offer"; project: ProjectRecord } | null>(null);
   const assignMut = useAssignProject();
   const unassignMut = useUnassignProject();
   const commMut = useSetupProjectCommissions();
   const createTaskMut = useCreateTask();
   const taskStatusMut = useUpdateTaskStatus();
 
-  const [newProjOpen, setNewProjOpen] = React.useState(false);
-  const [pTitle, setPTitle] = React.useState("");
-  const [pClientId, setPClientId] = React.useState("");
-  const [pBranchId, setPBranchId] = React.useState("");
-  const [pSubBranchId, setPSubBranchId] = React.useState("");
-  const [pDeadline, setPDeadline] = React.useState("");
+  const [newProjOpen, setNewProjOpen] = useState(false);
+  const [pTitle, setPTitle] = useState("");
+  const [pClientId, setPClientId] = useState("");
+  const [pBranchId, setPBranchId] = useState("");
+  const [pSubBranchId, setPSubBranchId] = useState("");
+  const [pDeadline, setPDeadline] = useState("");
 
-  const [assignProjId, setAssignProjId] = React.useState<string | null>(null);
-  const [assignUserId, setAssignUserId] = React.useState("");
-  const [assignRole, setAssignRole] = React.useState("Lead Developer");
+  const [assignProjId, setAssignProjId] = useState<string | null>(null);
+  const [assignUserId, setAssignUserId] = useState("");
+  const [assignRole, setAssignRole] = useState("Lead Developer");
 
-  const [unassignId, setUnassignId] = React.useState<string | null>(null);
-  const [unassignReason, setUnassignReason] = React.useState("");
+  const [unassignId, setUnassignId] = useState<string | null>(null);
+  const [unassignReason, setUnassignReason] = useState("");
 
-  const [commProjId, setCommProjId] = React.useState<string | null>(null);
-  const [commBasisAmt, setCommBasisAmt] = React.useState(50000);
-  const [commUserId, setCommUserId] = React.useState("");
-  const [commRate, setCommRate] = React.useState(15);
+  const [commProjId, setCommProjId] = useState<string | null>(null);
+  const [commBasisAmt, setCommBasisAmt] = useState(50000);
+  const [commUserId, setCommUserId] = useState("");
+  const [commRate, setCommRate] = useState(15);
 
-  const [taskOpen, setTaskOpen] = React.useState(false);
-  const [tTitle, setTTitle] = React.useState("");
-  const [tProjId, setTProjId] = React.useState("");
-  const [tUserId, setTUserId] = React.useState("");
+  const [taskOpen, setTaskOpen] = useState(false);
+  const [tTitle, setTTitle] = useState("");
+  const [tProjId, setTProjId] = useState("");
+  const [tUserId, setTUserId] = useState("");
 
   const userOptions = users.map((u) => ({ value: u.id, label: u.fullName, subtitle: u.email }));
 
@@ -100,7 +100,7 @@ export function ProjectsIndex() {
   const overdueCount = projects.filter((p) => p.status !== "COMPLETED" && p.deadlineDate && new Date(p.deadlineDate).getTime() < Date.now()).length;
   const avgProgress = projects.length > 0 ? Math.round(projects.reduce((s, p) => s + p.progressPercent, 0) / projects.length) : 0;
 
-  const projectColumns = React.useMemo<ColumnDef<ProjectRecord>[]>(
+  const projectColumns = useMemo<ColumnDef<ProjectRecord>[]>(
     () => [
       {
         accessorKey: "title",
@@ -209,7 +209,7 @@ export function ProjectsIndex() {
     [router, perm.canEdit]
   );
 
-  const taskColumns = React.useMemo<ColumnDef<TaskRow>[]>(
+  const taskColumns = useMemo<ColumnDef<TaskRow>[]>(
     () => [
       { accessorKey: "title", header: "Task", cell: ({ row }) => <span className="font-bold">{row.original.title}</span> },
       { id: "project", header: "Project", cell: ({ row }) => row.original.project ? <span className="font-mono text-primary font-semibold">{row.original.project.projectCode} — {row.original.project.title}</span> : "General" },

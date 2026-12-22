@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bell, CheckCircle2, Clock, History, Mail, Plus, Send } from "lucide-react";
@@ -48,18 +48,18 @@ export function RemindersIndex() {
     queryFn: async () => (await apiClient.get<ReminderRow[]>("/api/reminders")).data,
   });
 
-  const [createOpen, setCreateOpen] = React.useState(false);
-  const [title, setTitle] = React.useState("");
-  const [remType, setRemType] = React.useState("CUSTOM");
-  const [targetDate, setTargetDate] = React.useState(new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10));
-  const [isPersonal, setIsPersonal] = React.useState(true);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [title, setTitle] = useState("");
+  const [remType, setRemType] = useState("CUSTOM");
+  const [targetDate, setTargetDate] = useState(new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10));
+  const [isPersonal, setIsPersonal] = useState(true);
 
-  const [sendTarget, setSendTarget] = React.useState<ReminderRow | null>(null);
-  const [recipient, setRecipient] = React.useState("");
-  const [subject, setSubject] = React.useState("");
-  const [message, setMessage] = React.useState("");
+  const [sendTarget, setSendTarget] = useState<ReminderRow | null>(null);
+  const [recipient, setRecipient] = useState("");
+  const [subject, setSubject] = useState("");
+  const [message, setMessage] = useState("");
 
-  const [logsId, setLogsId] = React.useState<string | null>(null);
+  const [logsId, setLogsId] = useState<string | null>(null);
   const { data: logs = [], isLoading: loadingLogs } = useQuery({
     queryKey: ["erp-reminder-logs", logsId],
     enabled: Boolean(logsId),
@@ -110,7 +110,7 @@ export function RemindersIndex() {
   const totalSent = data.reduce((s, r) => s + r.totalSentCount, 0);
   const failedTotal = data.reduce((s, r) => s + r.failedCount, 0);
 
-  const columns = React.useMemo<ColumnDef<ReminderRow>[]>(
+  const columns = useMemo<ColumnDef<ReminderRow>[]>(
     () => [
       { accessorKey: "title", header: "Reminder", cell: ({ row }) => <div><p className="font-bold">{row.original.title}</p><p className="text-[11px] text-muted-foreground">{row.original.reminderType}</p></div> },
       { accessorKey: "targetDate", header: "Target Date", cell: ({ row }) => <span className="font-mono font-semibold">{String(row.original.targetDate).slice(0, 10)}</span> },

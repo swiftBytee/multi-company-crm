@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Lock, Plus, ShieldCheck, Target } from "lucide-react";
@@ -40,17 +40,17 @@ export function ClientPrivateLeadsIndex() {
     queryFn: async () => (await apiClient.get<ClientOwnLeadRow[]>("/api/client-leads")).data,
   });
 
-  const [open, setOpen] = React.useState(false);
-  const [editId, setEditId] = React.useState<string | null>(null);
-  const [leadName, setLeadName] = React.useState("");
-  const [companyName, setCompanyName] = React.useState("");
-  const [phone, setPhone] = React.useState("");
-  const [email, setEmail] = React.useState("");
-  const [source, setSource] = React.useState("Social Media");
-  const [stage, setStage] = React.useState("NEW");
-  const [budget, setBudget] = React.useState("");
-  const [followUpDate, setFollowUpDate] = React.useState("");
-  const [notes, setNotes] = React.useState("");
+  const [open, setOpen] = useState(false);
+  const [editId, setEditId] = useState<string | null>(null);
+  const [leadName, setLeadName] = useState("");
+  const [companyName, setCompanyName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [email, setEmail] = useState("");
+  const [source, setSource] = useState("Social Media");
+  const [stage, setStage] = useState("NEW");
+  const [budget, setBudget] = useState("");
+  const [followUpDate, setFollowUpDate] = useState("");
+  const [notes, setNotes] = useState("");
 
   const openNew = () => {
     setEditId(null); setLeadName(""); setCompanyName(""); setPhone(""); setEmail("");
@@ -84,7 +84,7 @@ export function ClientPrivateLeadsIndex() {
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["client-private-leads"] }); toast.success("Lead deleted"); },
   });
 
-  const columns = React.useMemo<ColumnDef<ClientOwnLeadRow>[]>(
+  const columns = useMemo<ColumnDef<ClientOwnLeadRow>[]>(
     () => [
       { accessorKey: "leadName", header: "Customer / Lead", cell: ({ row }) => <div><p className="font-bold">{row.original.leadName}</p><p className="text-[11px] text-muted-foreground">{row.original.companyName || row.original.email || "—"}</p></div> },
       { accessorKey: "phone", header: "Phone", cell: ({ row }) => <span className="font-mono font-semibold">{row.original.phone}</span> },

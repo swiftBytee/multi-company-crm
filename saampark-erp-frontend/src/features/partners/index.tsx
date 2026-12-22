@@ -1,8 +1,9 @@
 "use client";
 
-import * as React from "react";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Handshake, Plus, ShieldCheck } from "lucide-react";
+import Link from "next/link";
+import { AlertTriangle, CheckCircle2, Handshake, Plus, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient } from "@/common/utility/apiClient";
 import { Tabs } from "@/common/components/Tabs";
@@ -31,6 +32,8 @@ interface EarningPayoutRow {
   earnedAmount: number | string;
   status: string;
   user: { fullName: string; email: string };
+  kycStatus?: string;
+  kycPayoutPolicy?: "SOFT_WARNING" | "HARD_BLOCK";
   project?: { projectCode: string } | null;
   invoice?: { invoiceNo: string } | null;
 }
@@ -41,19 +44,19 @@ interface MyRefData {
 
 export function PartnersIndex() {
   const qc = useQueryClient();
-  const [tab, setTab] = React.useState("partners");
-  const [searchQ, setSearchQ] = React.useState("");
-  const [open, setOpen] = React.useState(false);
-  const [userId, setUserId] = React.useState("");
-  const [agency, setAgency] = React.useState("");
-  const [rate, setRate] = React.useState(10);
-  const [upiId, setUpiId] = React.useState("");
+  const [tab, setTab] = useState("partners");
+  const [searchQ, setSearchQ] = useState("");
+  const [open, setOpen] = useState(false);
+  const [userId, setUserId] = useState("");
+  const [agency, setAgency] = useState("");
+  const [rate, setRate] = useState(10);
+  const [upiId, setUpiId] = useState("");
 
   // Disbursement modal state (supports FinancialAccount debit + UTR ref)
-  const [payRow, setPayRow] = React.useState<EarningPayoutRow | null>(null);
-  const [payAccountId, setPayAccountId] = React.useState("");
-  const [payMode, setPayMode] = React.useState("UPI");
-  const [payRef, setPayRef] = React.useState("");
+  const [payRow, setPayRow] = useState<EarningPayoutRow | null>(null);
+  const [payAccountId, setPayAccountId] = useState("");
+  const [payMode, setPayMode] = useState("UPI");
+  const [payRef, setPayRef] = useState("");
 
   const { data: partners = [], isLoading: loadingPartners } = useQuery({
     queryKey: ["erp-partners"],
@@ -146,7 +149,19 @@ export function PartnersIndex() {
       )}
 
       {tab === "payouts" && (
-        <div className="card-3d overflow-x-auto">
+        <div className="space-y-3">
+          {earnings.some((e) => (e.status === "ELIGIBLE" || e.status === "APPROVED") && e.kycStatus && e.kycStatus !== "VERIFIED") && (
+            <div className="p-3 rounded-sm border border-amber-300 bg-amber-50/80 dark:bg-amber-950/30 text-xs flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200 font-semibold">
+                <AlertTriangle size={15} className="shrink-0 text-amber-600" />
+                <span>
+                  Unverified KYC Warning ({earnings[0]?.kycPayoutPolicy === "SOFT_WARNING" ? "Soft Warning" : "Hard Block Active"}): Some eligible earners have unverified Team KYC.
+                </span>
+              </div>
+              <Link href="/kyc-verification"><Button size="sm" variant="secondary">Verify KYC</Button></Link>
+            </div>
+          )}
+          <div className="card-3d overflow-x-auto">
           <table className="w-full text-xs">
             <thead className="bg-muted border-b border-border">
               <tr>
@@ -165,7 +180,7 @@ export function PartnersIndex() {
               ) : (
                 earnings.filter((e) => !searchQ.trim() || `${e.user.fullName} ${e.roleLabel} ${e.sourceType} ${e.project?.projectCode || ""} ${e.invoice?.invoiceNo || ""}`.toLowerCase().includes(searchQ.trim().toLowerCase())).map((e) => (
                   <tr key={e.id}>
-                    <td className="p-2.5"><p className="font-bold">{e.user.fullName}</p><p className="text-[11px] text-muted-foreground">{e.roleLabel}</p></td>
+                    <td className="p-2.5"><div className="flex items-center gap-1.5"><span className="font-bold">{e.user.fullName}</span>{e.kycStatus && <Badge tone={e.kycStatus === "VERIFIED" ? "emerald" : "amber"}>KYC: {e.kycStatus.replaceAll("_", " ")}</Badge>}</div><p className="text-[11px] text-muted-foreground">{e.roleLabel}</p></td>
                     <td className="p-2.5 font-mono">{e.sourceType} {e.project?.projectCode || e.invoice?.invoiceNo || ""}</td>
                     <td className="p-2.5 text-right font-extrabold text-emerald-600">₹{Number(e.earnedAmount).toLocaleString("en-IN")}</td>
                     <td className="p-2.5 text-center"><StatusBadge status={e.status} /></td>
@@ -188,6 +203,7 @@ export function PartnersIndex() {
               )}
             </tbody>
           </table>
+          </div>
         </div>
       )}
 

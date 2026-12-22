@@ -1,6 +1,6 @@
 import {
   LayoutDashboard, Target, Receipt, UserCheck, Award,
-  ShieldCheck, Bell, Settings, Handshake, Layers, BarChart3, ListChecks,
+  ShieldCheck, Bell, Settings, Handshake, Layers, BarChart3, ListChecks, ShoppingBag,
   type LucideIcon,
 } from "lucide-react";
 
@@ -47,6 +47,7 @@ export const ERP_NAV_ITEMS: ErpNavItem[] = [
       { name: "My Recurring Bills", href: "/recurring-expenses", moduleCode: "RECURRING_EXPENSES" },
     ],
   },
+  { name: "E-Commerce Store", href: "/ecommerce", icon: ShoppingBag, moduleCode: "ECOMMERCE" },
   {
     name: "Services",
     href: "/projects",
@@ -75,6 +76,7 @@ export const ERP_NAV_ITEMS: ErpNavItem[] = [
     subItems: [
       { name: "HR & Employees", href: "/hr", moduleCode: "HR" },
       { name: "Staff 360° Profiles", href: "/users", moduleCode: "HR" },
+      { name: "Team KYC Verification", href: "/kyc-verification", moduleCode: "HR" },
       { name: "5m Selfie Attendance", href: "/attendance", moduleCode: "ATTENDANCE" },
       { name: "Field Route Tracking", href: "/field-tracking", moduleCode: "FIELD_TRACKING" },
       { name: "Payroll & Payslips", href: "/payroll", moduleCode: "PAYROLL" },
