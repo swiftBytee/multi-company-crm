@@ -1,5 +1,5 @@
-import { formatDateTimeDMY } from "@/common/utility/dateFormat";
 "use client";
+import { formatDateTimeDMY } from "@/common/utility/dateFormat";
 
 import * as React from "react";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -9,7 +9,9 @@ import { useGroupAuditLogs, type GroupAuditRecord } from "./hooks/useAuditLogs";
 
 export function AuditLogsIndex() {
   const [action, setAction] = React.useState("");
-  const { data = [], isLoading } = useGroupAuditLogs(action ? { action } : undefined);
+  const { data = [], isLoading } = useGroupAuditLogs(
+    action ? { action } : undefined,
+  );
 
   const columns = React.useMemo<ColumnDef<GroupAuditRecord>[]>(
     () => [
@@ -34,16 +36,25 @@ export function AuditLogsIndex() {
         header: "Actor",
         cell: ({ row }) => row.original.user?.email || "System",
       },
-      { accessorKey: "ipAddress", header: "IP", cell: ({ row }) => row.original.ipAddress || "—" },
+      {
+        accessorKey: "ipAddress",
+        header: "IP",
+        cell: ({ row }) => row.original.ipAddress || "—",
+      },
     ],
-    []
+    [],
   );
 
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-lg font-extrabold text-foreground tracking-tight">Group Audit Logs</h1>
-        <p className="text-xs text-muted-foreground">Central security trail of logins, SSO exchanges, DB provisions &amp; role updates.</p>
+        <h1 className="text-lg font-extrabold text-foreground tracking-tight">
+          Group Audit Logs
+        </h1>
+        <p className="text-xs text-muted-foreground">
+          Central security trail of logins, SSO exchanges, DB provisions &amp;
+          role updates.
+        </p>
       </div>
       <DataTable
         columns={columns}
@@ -51,7 +62,11 @@ export function AuditLogsIndex() {
         isLoading={isLoading}
         searchPlaceholder="Search audit details..."
         toolbarRight={
-          <select value={action} onChange={(e) => setAction(e.target.value)} className="inputField w-48">
+          <select
+            value={action}
+            onChange={(e) => setAction(e.target.value)}
+            className="inputField w-48"
+          >
             <option value="">All Actions</option>
             <option value="LOGIN">LOGIN</option>
             <option value="SSO_CODE_ISSUED">SSO_CODE_ISSUED</option>
