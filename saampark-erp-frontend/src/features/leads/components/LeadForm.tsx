@@ -57,12 +57,17 @@ export function LeadForm({
   const { data: users = [] } = useQuery({
     queryKey: ["rbac-users"],
     enabled: visible,
-    queryFn: async () => (await apiClient.get<Array<{ id: string; fullName: string; email: string }>>("/api/rbac/users")).data,
+    queryFn: async () => (await apiClient.get<Array<{ id: string; fullName: string; email: string }>>("/api/rbac/users", { all: "true" })).data,
+  });
+  const { data: existingClients = [] } = useQuery({
+    queryKey: ["erp-clients", "all"],
+    enabled: visible,
+    queryFn: async () => (await apiClient.get<Array<{ id: string; clientCode: string; companyName: string; primaryContact: string; phone: string; whatsappPhone?: string | null; email?: string | null; gstin?: string | null; billingAddress?: string | null; city?: string | null; district?: string | null; state?: string | null; pincode?: string | null }>>("/api/crm/clients", { all: "true" })).data,
   });
   const { data: categories = [] } = useQuery({
     queryKey: ["service-cats"],
     enabled: visible,
-    queryFn: async () => (await apiClient.get<Array<{ id: string; name: string }>>("/api/services/categories")).data,
+    queryFn: async () => (await apiClient.get<Array<{ id: string; name: string }>>("/api/services/categories", { all: "true" })).data,
   });
 
   const { control, register, handleSubmit, reset, setValue, watch, formState: { errors } } = useForm<LeadFormValues>({
@@ -158,6 +163,36 @@ export function LeadForm({
         <LoadOverlay visible={isSubmitting} />
 
         {!isReadOnly && <DuplicateWarningBanner phone={watch("phone")} gstin={watch("gstin")} email={watch("email")} excludeId={record?.id} />}
+        <div className="p-3 rounded-xl border border-border bg-muted/25 space-y-2.5 text-xs">
+          <label className="inline-flex items-center gap-2 font-bold cursor-pointer">
+            <input type="checkbox" {...register("isExistingCustomer")} disabled={isReadOnly} className="accent-primary" />
+            <span>Existing Customer Lead (Repeat Order / Upsell / Cross-Sell)</span>
+          </label>
+          {watch("isExistingCustomer") && (
+            <div className="max-w-md">
+              <Label>Pick Existing Client (Auto-fills contact details)</Label>
+              <FormSearchableSelect
+                name="existingClientId" control={control} isDisabled={isReadOnly}
+                options={existingClients.map((c) => ({ value: c.id, label: c.companyName, badge: c.clientCode, subtitle: c.phone }))}
+                placeholder="Select existing customer..."
+                onOptionSelect={(opt) => {
+                  const found = existingClients.find((c) => c.id === opt?.value);
+                  if (!found) return;
+                  setValue("businessName", found.companyName); setValue("primaryContact", found.primaryContact); setValue("phone", found.phone);
+                  if (found.whatsappPhone) setValue("whatsappPhone", found.whatsappPhone);
+                  if (found.email) setValue("email", found.email);
+                  if (found.gstin) setValue("gstin", found.gstin);
+                  if (found.billingAddress) setValue("address", found.billingAddress);
+                  if (found.city) setValue("city", found.city);
+                  if (found.district) setValue("district", found.district);
+                  if (found.state) setValue("state", found.state);
+                  if (found.pincode) setValue("pincode", found.pincode);
+                  setValue("source", "Existing Customer");
+                }}
+              />
+            </div>
+          )}
+        </div>
         <SectionHeading title="Business & Contact Details" />
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div>

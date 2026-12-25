@@ -26,6 +26,8 @@ export interface TenantUser {
   fullName: string;
   email: string;
   phone: string | null;
+  dateOfBirth?: string | null;
+  profileStatus?: string;
   avatarUrl: string | null;
   isSuperAdmin: boolean;
   branchAccess?: UserBranchAccessItem[];

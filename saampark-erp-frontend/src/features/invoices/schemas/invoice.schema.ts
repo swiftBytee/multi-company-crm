@@ -27,7 +27,7 @@ export const invoiceSchema = z.object({
   branchId: z.string().uuid("Select branch"),
   subBranchId: z.string().optional().nullable(),
   billingProfileId: z.string().uuid("Select billing profile"),
-  clientId: z.string().uuid("Select client"),
+  clientId: z.string(),
   projectId: z.string().optional().nullable(),
   engagementId: z.string().optional().nullable(),
   quotationId: z.string().optional().nullable(),
@@ -41,6 +41,8 @@ export const invoiceSchema = z.object({
   deliveryAssigneeTeamId: z.string().optional().nullable(),
   paymentSplits: z.array(invoicePaymentSplitSchema),
   dueDate: z.string().min(8, "Due date required"),
+  showDueDate: z.boolean(),
+  sendImmediately: z.boolean(),
   discountType: z.enum(["FLAT", "PERCENTAGE"]),
   discountValue: z.number().min(0),
   notes: z.string().optional(),
@@ -92,6 +94,7 @@ export interface InvoiceRecord {
   invoiceNo: string;
   invoiceDate: string;
   dueDate: string;
+  showDueDate?: boolean;
   subtotal: number | string;
   discountAmount: number | string;
   cgstAmount: number | string;

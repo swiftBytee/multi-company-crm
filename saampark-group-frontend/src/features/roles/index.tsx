@@ -2,41 +2,15 @@
 
 import * as React from "react";
 import { Plus } from "lucide-react";
-import { toast } from "sonner";
 import { Button } from "@/common/components/ui/button";
-import { useConfirm } from "@/common/hooks/useConfirm";
-import type { OperationMode } from "@/common/constants/types";
-import { useDeleteRole, useRoles } from "./hooks/useRoles";
-import type { RoleRecord } from "./schemas/role.schema";
+import { useRoles } from "./hooks/useRoles";
 import { RoleTable } from "./components/RoleTable";
 import { RoleForm } from "./components/RoleForm";
 
 export function RolesIndex() {
-  const confirm = useConfirm();
   const [scopeFilter, setScopeFilter] = React.useState("");
   const { data = [], isLoading } = useRoles(scopeFilter ? { scope: scopeFilter } : undefined);
-  const deleteMutation = useDeleteRole();
-
-  const [formState, setFormState] = React.useState<{
-    visible: boolean;
-    mode: OperationMode;
-    record: RoleRecord | null;
-  }>({ visible: false, mode: "Add", record: null });
-
-  const handleDelete = async (role: RoleRecord) => {
-    const ok = await confirm({
-      title: `Delete Role '${role.name}'`,
-      message: "Users currently assigned this role will lose access to it in the tenant picker.",
-      confirmLabel: "Delete Role",
-    });
-    if (!ok) return;
-    try {
-      await deleteMutation.mutateAsync(role.id);
-      toast.success("Role deleted");
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Delete failed");
-    }
-  };
+  const [formOpen, setFormOpen] = React.useState(false);
 
   return (
     <div className="space-y-4">
@@ -45,7 +19,7 @@ export function RolesIndex() {
           <h1 className="text-lg font-extrabold text-foreground tracking-tight">Dynamic Roles</h1>
           <p className="text-xs text-muted-foreground">Create global or company-specific roles mapped to tenant module permissions.</p>
         </div>
-        <Button size="sm" onClick={() => setFormState({ visible: true, mode: "Add", record: null })}>
+        <Button size="sm" onClick={() => setFormOpen(true)}>
           <Plus size={14} /> New Role
         </Button>
       </div>
@@ -53,8 +27,6 @@ export function RolesIndex() {
       <RoleTable
         data={data}
         isLoading={isLoading}
-        onEdit={(record) => setFormState({ visible: true, mode: "Edit", record })}
-        onDelete={handleDelete}
         toolbarRight={
           <select
             value={scopeFilter}
@@ -69,10 +41,10 @@ export function RolesIndex() {
       />
 
       <RoleForm
-        visible={formState.visible}
-        mode={formState.mode}
-        record={formState.record}
-        onClose={() => setFormState({ visible: false, mode: "Add", record: null })}
+        visible={formOpen}
+        mode="Add"
+        record={null}
+        onClose={() => setFormOpen(false)}
       />
     </div>
   );

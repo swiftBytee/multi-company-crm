@@ -6,6 +6,9 @@ import { Briefcase, Check, Megaphone, Plus, RotateCcw, ShieldAlert, Upload, User
 import { toast } from "sonner";
 import { apiClient, resolveUploadUrl } from "@/common/utility/apiClient";
 import { Tabs } from "@/common/components/Tabs";
+import { PaginationBar } from "@/common/components/PaginationBar";
+import { useServerTableState } from "@/common/hooks/useServerTableState";
+import { usePaginatedApi } from "@/common/hooks/usePaginatedApi";
 import { AppPopup } from "@/common/components/AppPopup";
 import { SearchableSelect } from "@/common/components/SearchableSelect";
 import { StatusBadge } from "@/common/components/StatusBadge";
@@ -21,12 +24,20 @@ export function HrmLifecycleIndex() {
   const activeBranchId = useTenantStore((s) => s.activeBranchId);
   const [tab, setTab] = useState("assets");
 
-  const { data: employees = [] } = useQuery({ queryKey: ["hr-employees"], queryFn: async () => (await apiClient.get<Array<{ id: string; employeeCode: string; user: { fullName: string } }>>("/api/hr/employees")).data });
-  const { data: branches = [] } = useQuery({ queryKey: ["topbar-branches"], queryFn: async () => (await apiClient.get<Array<{ id: string; name: string }>>("/api/org/branches")).data });
-  const { data: assets = [] } = useQuery({ queryKey: ["lc-assets"], queryFn: async () => (await apiClient.get<Array<{ id: string; assetCode: string; category: string; name: string; status: string; allocations: Array<{ id: string; returnedAt: string | null; employee: { user: { fullName: string } } }> }>>("/api/hrm-lifecycle/assets")).data });
-  const { data: docs = [] } = useQuery({ queryKey: ["lc-docs"], queryFn: async () => (await apiClient.get<Array<{ id: string; docType: string; title: string; fileUrl: string; verificationStatus: string; employee: { user: { fullName: string } } }>>("/api/hrm-lifecycle/documents")).data });
-  const { data: resignations = [] } = useQuery({ queryKey: ["lc-resig"], queryFn: async () => (await apiClient.get<Array<{ id: string; exitType: string; requestedLastWorkingDay: string; status: string; employee: { user: { fullName: string } }; clearanceItems: Array<{ id: string; department: string; itemLabel: string; status: string }>; fnfSettlement?: { settlementNo: string; netSettlementAmount: number | string } | null }>>("/api/hrm-lifecycle/resignations")).data });
-  const { data: reimbs = [] } = useQuery({ queryKey: ["lc-reimbs"], queryFn: async () => (await apiClient.get<Array<{ id: string; claimNo: string; title: string; amount: number | string; status: string; employee: { user: { fullName: string } }; category: { name: string } }>>("/api/hrm-lifecycle/reimbursements")).data });
+  const assetsTbl = useServerTableState({ defaultLimit: 12 });
+  const docsTbl = useServerTableState({ defaultLimit: 15 });
+  const resigTbl = useServerTableState({ defaultLimit: 15 });
+  const reimbTbl = useServerTableState({ defaultLimit: 15 });
+  const { data: employees = [] } = useQuery({ queryKey: ["hr-employees", "all"], queryFn: async () => (await apiClient.get<Array<{ id: string; employeeCode: string; user: { fullName: string } }>>("/api/hr/employees", { all: "true" })).data });
+  const { data: branches = [] } = useQuery({ queryKey: ["topbar-branches", "all"], queryFn: async () => (await apiClient.get<Array<{ id: string; name: string }>>("/api/org/branches", { all: "true" })).data });
+  const { data: assetsRes, isFetching: fetchingAssets } = usePaginatedApi<{ id: string; assetCode: string; category: string; name: string; status: string; allocations: Array<{ id: string; returnedAt: string | null; employee: { user: { fullName: string } } }> }>(["lc-assets"], "/api/hrm-lifecycle/assets", assetsTbl.queryParams);
+  const { data: docsRes, isFetching: fetchingDocs } = usePaginatedApi<{ id: string; docType: string; title: string; fileUrl: string; verificationStatus: string; employee: { user: { fullName: string } } }>(["lc-docs"], "/api/hrm-lifecycle/documents", docsTbl.queryParams);
+  const { data: resigRes, isFetching: fetchingResig } = usePaginatedApi<{ id: string; exitType: string; requestedLastWorkingDay: string; status: string; employee: { user: { fullName: string } }; clearanceItems: Array<{ id: string; department: string; itemLabel: string; status: string }>; fnfSettlement?: { settlementNo: string; netSettlementAmount: number | string } | null }>(["lc-resig"], "/api/hrm-lifecycle/resignations", resigTbl.queryParams);
+  const { data: reimbRes, isFetching: fetchingReimb } = usePaginatedApi<{ id: string; claimNo: string; title: string; amount: number | string; status: string; employee: { user: { fullName: string } }; category: { name: string } }>(["lc-reimbs"], "/api/hrm-lifecycle/reimbursements", reimbTbl.queryParams);
+  const assets = assetsRes?.items ?? [];
+  const docs = docsRes?.items ?? [];
+  const resignations = resigRes?.items ?? [];
+  const reimbs = reimbRes?.items ?? [];
   const { data: reimbCats = [] } = useQuery({ queryKey: ["lc-reimb-cats"], queryFn: async () => (await apiClient.get<Array<{ id: string; name: string }>>("/api/hrm-lifecycle/reimbursement-categories")).data });
   const { data: policies = [] } = useQuery({ queryKey: ["lc-policies"], queryFn: async () => (await apiClient.get<Array<{ id: string; policyCode: string; title: string; category: string; version: string }>>("/api/hrm-lifecycle/policies")).data });
   const { data: announcements = [] } = useQuery({ queryKey: ["lc-ann"], queryFn: async () => (await apiClient.get<Array<{ id: string; title: string; message: string; priority: string; isPinned: boolean; publishAt: string }>>("/api/hrm-lifecycle/announcements")).data });
@@ -154,6 +165,8 @@ export function HrmLifecycleIndex() {
         </div>
       )}
 
+      {tab === "assets" && (<PaginationBar page={assetsTbl.page} limit={assetsTbl.limit} total={assetsRes?.meta.total ?? assets.length} totalPages={assetsRes?.meta.totalPages} isFetching={fetchingAssets} onPageChange={assetsTbl.setPage} onLimitChange={assetsTbl.setLimit} pageSizeOptions={[6, 12, 24, 48]} />)}
+
       {tab === "kyc" && (
         <div className="card-3d overflow-x-auto">
           <table className="w-full text-xs">
@@ -171,6 +184,8 @@ export function HrmLifecycleIndex() {
           </table>
         </div>
       )}
+
+      {tab === "kyc" && (<PaginationBar page={docsTbl.page} limit={docsTbl.limit} total={docsRes?.meta.total ?? docs.length} totalPages={docsRes?.meta.totalPages} isFetching={fetchingDocs} onPageChange={docsTbl.setPage} onLimitChange={docsTbl.setLimit} />)}
 
       {tab === "exit" && (
         <div className="space-y-3">
@@ -202,6 +217,8 @@ export function HrmLifecycleIndex() {
         </div>
       )}
 
+      {tab === "exit" && (<PaginationBar page={resigTbl.page} limit={resigTbl.limit} total={resigRes?.meta.total ?? resignations.length} totalPages={resigRes?.meta.totalPages} isFetching={fetchingResig} onPageChange={resigTbl.setPage} onLimitChange={resigTbl.setLimit} />)}
+
       {tab === "reimbs" && (
         <div className="card-3d overflow-x-auto">
           <table className="w-full text-xs">
@@ -220,6 +237,8 @@ export function HrmLifecycleIndex() {
           </table>
         </div>
       )}
+
+      {tab === "reimbs" && (<PaginationBar page={reimbTbl.page} limit={reimbTbl.limit} total={reimbRes?.meta.total ?? reimbs.length} totalPages={reimbRes?.meta.totalPages} isFetching={fetchingReimb} onPageChange={reimbTbl.setPage} onLimitChange={reimbTbl.setLimit} />)}
 
       {tab === "engage" && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">

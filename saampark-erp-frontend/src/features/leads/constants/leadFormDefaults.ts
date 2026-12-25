@@ -31,6 +31,8 @@ export const leadFormDefaults: LeadFormValues = {
   reminderDate: "",
   reminderTime: "",
   reminderNotes: "",
+  isExistingCustomer: false,
+  existingClientId: "",
 };
 
 export const LEAD_STAGES = [

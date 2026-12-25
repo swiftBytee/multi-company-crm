@@ -3,12 +3,16 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import type { ColumnDef } from "@tanstack/react-table";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { normalizePaginationMeta } from "@/common/constants/types";
+import { useServerTableState } from "@/common/hooks/useServerTableState";
+import { usePaginatedApi } from "@/common/hooks/usePaginatedApi";
 import {
   AlertTriangle,
   CalendarClock,
   CheckCircle2,
   Kanban,
+  Layers,
   List,
   ListChecks,
   Plus,
@@ -31,26 +35,8 @@ import { Label } from "@/common/components/ui/label";
 import { Textarea } from "@/common/components/ui/textarea";
 import { useConfirm } from "@/common/hooks/useConfirm";
 import { useModulePermission, useTenantStore } from "@/store/useTenantStore";
-
-interface TaskItem {
-  id: string;
-  branchId: string;
-  projectId: string | null;
-  engagementId: string | null;
-  title: string;
-  description: string | null;
-  priority: "LOW" | "MEDIUM" | "HIGH" | "URGENT";
-  status: "TODO" | "IN_PROGRESS" | "REVIEW" | "DONE";
-  assignedToId: string | null;
-  dueDate: string | null;
-  completedAt: string | null;
-  createdAt: string;
-  branch?: { id: string; name: string; branchCode: string } | null;
-  project?: { id: string; projectCode: string; title: string } | null;
-  engagement?: { id: string; engagementCode: string; service?: { name: string } } | null;
-  assignedTo?: { id: string; fullName: string; email?: string; avatarUrl?: string | null } | null;
-  createdBy?: { id: string; fullName: string; avatarUrl?: string | null } | null;
-}
+import { UnifiedDeadlinesView } from "./components/UnifiedDeadlinesView";
+import type { TaskItem, UnifiedTasksFeedResponse, UnifiedWorkSource } from "./types";
 
 const TASK_COLS: Array<{ id: TaskItem["status"]; label: string; border: string; header: string }> = [
   { id: "TODO", label: "To Do", border: "border-t-slate-400", header: "bg-slate-50 dark:bg-slate-900" },
@@ -63,10 +49,15 @@ export function TasksIndex() {
   const qc = useQueryClient();
   const confirm = useConfirm();
   const perm = useModulePermission("TASKS");
-  const { activeBranchId, activeFinancialYear } = useTenantStore();
+  const { user, activeRole, activeBranchId, activeFinancialYear } = useTenantStore();
+  const isAdmin = Boolean(user?.isSuperAdmin || ["super-admin", "admin"].includes(activeRole?.slug || ""));
 
-  const [scopeTab, setScopeTab] = useState("ALL");
+  const [mainTab, setMainTab] = useState<"UNIFIED" | "MANUAL" | "DONE">("UNIFIED");
+  const [horizon, setHorizon] = useState<"ALL" | "TODAY" | "OVERDUE" | "UPCOMING">("ALL");
+  const [staffFilter, setStaffFilter] = useState("");
   const [viewMode, setViewMode] = useState<"list" | "kanban">("list");
+  const [completingId, setCompletingId] = useState<string | null>(null);
+
   const [modalOpen, setModalOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [title, setTitle] = useState("");
@@ -77,24 +68,59 @@ export function TasksIndex() {
   const [projectId, setProjectId] = useState("");
   const [dueDate, setDueDate] = useState(new Date().toISOString().slice(0, 10));
 
-  const { data: tasks = [], isLoading } = useQuery({
-    queryKey: ["erp-tasks-hub", activeBranchId, activeFinancialYear],
-    queryFn: async () =>
-      (
-        await apiClient.get<TaskItem[]>("/api/projects/tasks", {
-          financialYear: activeFinancialYear !== "ALL" ? activeFinancialYear : undefined,
-        })
-      ).data,
+  const [unifiedSource, setUnifiedSource] = useState<"ALL" | UnifiedWorkSource>("ALL");
+  const unifiedTbl = useServerTableState({ defaultLimit: 15 });
+  const manualTbl = useServerTableState({ defaultLimit: 15, defaultSortBy: "dueDate", defaultSortOrder: "asc" });
+
+  const { data: unifiedRes, isLoading: loadingUnified, isFetching: fetchingUnified, refetch: refetchUnified } = useQuery({
+    queryKey: ["erp-tasks-unified", activeBranchId, staffFilter, horizon, unifiedSource, unifiedTbl.queryParams],
+    placeholderData: keepPreviousData,
+    queryFn: async () => {
+      const res = await apiClient.get<UnifiedTasksFeedResponse>("/api/projects/tasks/unified", {
+        ...unifiedTbl.queryParams,
+        assignedToId: isAdmin && staffFilter ? staffFilter : undefined,
+        horizon,
+        source: unifiedSource !== "ALL" ? unifiedSource : undefined,
+      });
+      return {
+        feed: res.data,
+        meta: normalizePaginationMeta(res.meta, res.data?.items?.length ?? 0, unifiedTbl.page, unifiedTbl.limit),
+      };
+    },
   });
+  const unifiedFeed = unifiedRes?.feed;
+
+  const { data: tasksRes, isLoading: loadingTasks, isFetching: fetchingTasks } = usePaginatedApi<
+    TaskItem,
+    { totalAll: number; doneCount: number; openCount: number }
+  >(
+    ["erp-tasks-hub", activeBranchId, activeFinancialYear, staffFilter, mainTab],
+    "/api/projects/tasks",
+    {
+      ...manualTbl.queryParams,
+      financialYear: activeFinancialYear !== "ALL" ? activeFinancialYear : undefined,
+      assignedToId: isAdmin && staffFilter ? staffFilter : undefined,
+      view: mainTab === "DONE" ? "DONE" : mainTab === "MANUAL" ? "OPEN" : undefined,
+    }
+  );
+  const tasks = tasksRes?.items ?? [];
+  const taskSummary = tasksRes?.meta.summary;
 
   const { data: users = [] } = useQuery({
-    queryKey: ["rbac-users"],
-    queryFn: async () => (await apiClient.get<Array<{ id: string; fullName: string; email: string }>>("/api/rbac/users")).data,
+    queryKey: ["rbac-users", "all"],
+    queryFn: async () => (await apiClient.get<Array<{ id: string; fullName: string; email: string }>>("/api/rbac/users", { all: "true" })).data,
   });
   const { data: projects = [] } = useQuery({
-    queryKey: ["erp-projects-mini"],
-    queryFn: async () => (await apiClient.get<Array<{ id: string; projectCode: string; title: string }>>("/api/projects")).data,
+    queryKey: ["erp-projects-mini", "all"],
+    queryFn: async () => (await apiClient.get<Array<{ id: string; projectCode: string; title: string }>>("/api/projects", { all: "true" })).data,
   });
+
+  const invalidateAll = () => {
+    qc.invalidateQueries({ queryKey: ["erp-tasks-unified"] });
+    qc.invalidateQueries({ queryKey: ["erp-tasks-hub"] });
+    qc.invalidateQueries({ queryKey: ["erp-dashboard-summary"] });
+    qc.invalidateQueries({ queryKey: ["erp-projects"] });
+  };
 
   const saveMut = useMutation({
     mutationFn: async () => {
@@ -111,8 +137,7 @@ export function TasksIndex() {
       return editId ? apiClient.patch(`/api/projects/tasks/${editId}`, payload) : apiClient.post("/api/projects/tasks", payload);
     },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["erp-tasks-hub"] });
-      qc.invalidateQueries({ queryKey: ["erp-dashboard-summary"] });
+      invalidateAll();
       toast.success(editId ? "Task updated" : "Task assigned");
       setModalOpen(false);
     },
@@ -120,34 +145,42 @@ export function TasksIndex() {
   });
 
   const statusMut = useMutation({
-    mutationFn: async ({ id, nextStatus }: { id: string; nextStatus: TaskItem["status"] }) =>
-      apiClient.patch(`/api/projects/tasks/${id}/status`, { status: nextStatus }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["erp-tasks-hub"] });
-      qc.invalidateQueries({ queryKey: ["erp-dashboard-summary"] });
+    mutationFn: async ({ id, nextStatus }: { id: string; nextStatus: TaskItem["status"] }) => {
+      setCompletingId(id);
+      return apiClient.patch(`/api/projects/tasks/${id}/status`, { status: nextStatus });
     },
+    onSuccess: () => {
+      invalidateAll();
+      toast.success("Task status updated");
+    },
+    onSettled: () => setCompletingId(null),
+  });
+
+  const completeMilestoneMut = useMutation({
+    mutationFn: async (milestoneId: string) => {
+      setCompletingId(milestoneId);
+      return apiClient.patch(`/api/projects/milestones/${milestoneId}`, { isCompleted: true });
+    },
+    onSuccess: () => {
+      invalidateAll();
+      toast.success("Milestone marked completed & project progress updated!");
+    },
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Could not complete milestone"),
+    onSettled: () => setCompletingId(null),
   });
 
   const delMut = useMutation({
     mutationFn: async (id: string) => apiClient.delete(`/api/projects/tasks/${id}`),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["erp-tasks-hub"] });
+      invalidateAll();
       toast.success("Task deleted");
     },
   });
 
-  const todayIso = new Date().toISOString().slice(0, 10);
-  const todayTasks = tasks.filter((t) => t.status !== "DONE" && String(t.dueDate || "").slice(0, 10) === todayIso);
-  const overdueTasks = tasks.filter((t) => t.status !== "DONE" && t.dueDate && String(t.dueDate).slice(0, 10) < todayIso);
+  const todayIso = unifiedFeed?.todayIso || new Date().toISOString().slice(0, 10);
   const doneTasks = tasks.filter((t) => t.status === "DONE");
-
-  const displayed = useMemo(() => {
-    if (scopeTab === "TODAY") return todayTasks;
-    if (scopeTab === "OVERDUE") return overdueTasks;
-    if (scopeTab === "DONE") return doneTasks;
-    if (scopeTab === "OPEN") return tasks.filter((t) => t.status !== "DONE");
-    return tasks;
-  }, [scopeTab, tasks, todayTasks, overdueTasks, doneTasks]);
+  const openManualTasks = tasks.filter((t) => t.status !== "DONE");
+  const displayedManual = mainTab === "DONE" ? doneTasks : openManualTasks;
 
   const openCreate = (presetToday = true) => {
     setEditId(null);
@@ -155,7 +188,7 @@ export function TasksIndex() {
     setDescription("");
     setPriority("HIGH");
     setStatus("TODO");
-    setAssignedToId("");
+    setAssignedToId(staffFilter || "");
     setProjectId("");
     setDueDate(presetToday ? todayIso : "");
     setModalOpen(true);
@@ -261,26 +294,41 @@ export function TasksIndex() {
     [confirm, delMut, perm.canDelete, perm.canEdit, statusMut, todayIso]
   );
 
+  const summary = unifiedFeed?.summary;
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="text-lg font-extrabold tracking-tight inline-flex items-center gap-2">
-            <ListChecks size={18} className="text-primary" /> Daily Tasks &amp; Deadline Tracker
+            <ListChecks size={18} className="text-primary" /> My Day — Unified Tasks, Follow-Ups &amp; Deadlines
           </h1>
           <p className="text-xs text-muted-foreground">
-            Assign daily or deadline-bound tasks across teams, track today&apos;s priorities, and move tasks from To Do to Done.
+            Auto-syncs every assigned Task, Lead Follow-Up, Project Deadline, Milestone, DM Deliverable, Legal Filing &amp; Support Ticket in one queue.
           </p>
         </div>
+
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-sm border border-border bg-surface p-0.5">
-            <button type="button" onClick={() => setViewMode("list")} className={`px-2.5 py-1 rounded-sm text-xs font-bold inline-flex items-center gap-1 cursor-pointer ${viewMode === "list" ? "bg-primary text-white" : "text-muted-foreground"}`}>
-              <List size={13} /> List
-            </button>
-            <button type="button" onClick={() => setViewMode("kanban")} className={`px-2.5 py-1 rounded-sm text-xs font-bold inline-flex items-center gap-1 cursor-pointer ${viewMode === "kanban" ? "bg-primary text-white" : "text-muted-foreground"}`}>
-              <Kanban size={13} /> Kanban
-            </button>
-          </div>
+          {isAdmin && (
+            <div className="w-52">
+              <SearchableSelect
+                value={staffFilter}
+                onChange={setStaffFilter}
+                options={users.map((u) => ({ value: u.id, label: u.fullName, subtitle: u.email }))}
+                placeholder="All Staff (Filter Member)..."
+              />
+            </div>
+          )}
+          {mainTab === "MANUAL" && (
+            <div className="inline-flex rounded-sm border border-border bg-surface p-0.5">
+              <button type="button" onClick={() => setViewMode("list")} className={`px-2.5 py-1 rounded-sm text-xs font-bold inline-flex items-center gap-1 cursor-pointer ${viewMode === "list" ? "bg-primary text-white" : "text-muted-foreground"}`}>
+                <List size={13} /> List
+              </button>
+              <button type="button" onClick={() => setViewMode("kanban")} className={`px-2.5 py-1 rounded-sm text-xs font-bold inline-flex items-center gap-1 cursor-pointer ${viewMode === "kanban" ? "bg-primary text-white" : "text-muted-foreground"}`}>
+                <Kanban size={13} /> Kanban
+              </button>
+            </div>
+          )}
           {perm.canCreate && (
             <Button size="sm" onClick={() => openCreate(true)}>
               <Plus size={14} /> Assign Task
@@ -289,88 +337,134 @@ export function TasksIndex() {
         </div>
       </div>
 
+      {/* Cross-Module KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
-        <KpiCard icon={CalendarClock} colorClass="bg-gradient-to-br from-amber-500 to-orange-600" value={todayTasks.length} label="Due Today" badgeText={todayIso} badgeTone="amber" />
-        <KpiCard icon={AlertTriangle} colorClass="bg-gradient-to-br from-rose-500 to-red-600" value={overdueTasks.length} label="Overdue Tasks" badgeText={overdueTasks.length > 0 ? "Needs Action" : "On Track"} badgeTone={overdueTasks.length > 0 ? "rose" : "emerald"} />
-        <KpiCard icon={ListChecks} colorClass="bg-gradient-to-br from-blue-500 to-indigo-600" value={tasks.filter((t) => t.status !== "DONE").length} label="Open Tasks" badgeText={`${tasks.length} Total`} badgeTone="blue" />
-        <KpiCard icon={CheckCircle2} colorClass="bg-gradient-to-br from-emerald-500 to-teal-600" value={doneTasks.length} label="Completed Tasks" badgeText={`${tasks.length > 0 ? Math.round((doneTasks.length / tasks.length) * 100) : 0}% Rate`} badgeTone="emerald" />
+        <KpiCard
+          icon={CalendarClock}
+          colorClass="bg-gradient-to-br from-amber-500 to-orange-600"
+          value={summary?.todayCount ?? 0}
+          label="Due Today (All Modules)"
+          badgeText={todayIso}
+          badgeTone="amber"
+        />
+        <KpiCard
+          icon={AlertTriangle}
+          colorClass="bg-gradient-to-br from-rose-500 to-red-600"
+          value={summary?.overdueCount ?? 0}
+          label="Overdue Work Items"
+          badgeText={(summary?.overdueCount ?? 0) > 0 ? "Needs Immediate Action" : "On Track"}
+          badgeTone={(summary?.overdueCount ?? 0) > 0 ? "rose" : "emerald"}
+        />
+        <KpiCard
+          icon={Layers}
+          colorClass="bg-gradient-to-br from-blue-500 to-indigo-600"
+          value={summary?.total ?? 0}
+          label="Total Active Workload"
+          badgeText={`${summary?.bySource?.LEAD_FOLLOWUP ?? 0} Leads • ${(summary?.bySource?.PROJECT_DEADLINE ?? 0) + (summary?.bySource?.MILESTONE ?? 0)} Proj/MS`}
+          badgeTone="blue"
+        />
+        <KpiCard
+          icon={CheckCircle2}
+          colorClass="bg-gradient-to-br from-emerald-500 to-teal-600"
+          value={doneTasks.length}
+          label="Completed Manual Tasks"
+          badgeText={`${tasks.length > 0 ? Math.round((doneTasks.length / tasks.length) * 100) : 0}% Rate`}
+          badgeTone="emerald"
+        />
       </div>
 
       <Tabs
-        activeTab={scopeTab}
-        onChange={setScopeTab}
+        activeTab={mainTab}
+        onChange={(next) => { setMainTab(next as "UNIFIED" | "MANUAL" | "DONE"); manualTbl.setPage(1); }}
         tabs={[
-          { id: "ALL", label: `All Tasks (${tasks.length})` },
-          { id: "TODAY", label: `Today (${todayTasks.length})` },
-          { id: "OVERDUE", label: `Overdue (${overdueTasks.length})` },
-          { id: "OPEN", label: `Open (${tasks.length - doneTasks.length})` },
-          { id: "DONE", label: `Completed (${doneTasks.length})` },
+          { id: "UNIFIED", label: `My Day & All Deadlines (${summary?.total ?? 0})` },
+          { id: "MANUAL", label: `Manual Tasks (${taskSummary?.openCount ?? openManualTasks.length})` },
+          { id: "DONE", label: `Completed Tasks (${taskSummary?.doneCount ?? doneTasks.length})` },
         ]}
       />
 
-      {viewMode === "list" ? (
-        <DataTable
-          columns={columns}
-          data={displayed}
-          isLoading={isLoading}
-          dateFieldKey="dueDate"
-          exportFilename="daily-tasks.csv"
-          quickFilters={[
-            { id: "priority", label: "Priorities", options: ["URGENT", "HIGH", "MEDIUM", "LOW"].map((p) => ({ value: p, label: p })), predicate: (r, val) => r.priority === val },
-            { id: "status", label: "Statuses", options: ["TODO", "IN_PROGRESS", "REVIEW", "DONE"].map((s) => ({ value: s, label: s.replaceAll("_", " ") })), predicate: (r, val) => r.status === val },
-          ]}
-          searchPlaceholder="Search task title, project, assignee..."
+      {mainTab === "UNIFIED" && (
+        <UnifiedDeadlinesView
+          feed={unifiedFeed}
+          isLoading={loadingUnified}
+          horizon={horizon}
+          onHorizonChange={(h) => { setHorizon(h); unifiedTbl.setPage(1); }}
+          sourceFilter={unifiedSource}
+          onSourceFilterChange={(s) => { setUnifiedSource(s); unifiedTbl.setPage(1); }}
+          serverPagination={unifiedTbl.bindServerPagination(unifiedRes?.meta, fetchingUnified)}
+          onQuickCompleteTask={(id) => statusMut.mutate({ id, nextStatus: "DONE" })}
+          onQuickCompleteMilestone={(id) => completeMilestoneMut.mutate(id)}
+          completingId={completingId}
+          onRefresh={() => void refetchUnified()}
         />
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">
-          {TASK_COLS.map((col) => {
-            const colItems = displayed.filter((t) => t.status === col.id);
-            return (
-              <div key={col.id} className={`rounded-sm border border-border border-t-4 ${col.border} bg-muted/20 flex flex-col max-h-[68vh]`}>
-                <div className={`px-3 py-2 border-b border-border flex items-center justify-between text-xs font-extrabold ${col.header}`}>
-                  <span>{col.label}</span>
-                  <Badge tone="slate">{colItems.length}</Badge>
+      )}
+
+      {(mainTab === "MANUAL" || mainTab === "DONE") && (
+        viewMode === "list" || mainTab === "DONE" ? (
+          <DataTable
+            columns={columns}
+            data={tasks}
+            isLoading={loadingTasks}
+            serverPagination={manualTbl.bindServerPagination(tasksRes?.meta, fetchingTasks)}
+            dateFieldKey="dueDate"
+            exportFilename="daily-tasks.csv"
+            quickFilters={[
+              { id: "priority", label: "Priorities", options: ["URGENT", "HIGH", "MEDIUM", "LOW"].map((p) => ({ value: p, label: p })) },
+              { id: "status", label: "Statuses", options: ["TODO", "IN_PROGRESS", "REVIEW", "DONE"].map((s) => ({ value: s, label: s.replaceAll("_", " ") })) },
+            ]}
+            searchPlaceholder="Search task title, project, assignee..."
+          />
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">
+            {TASK_COLS.map((col) => {
+              const colItems = tasks.filter((t) => t.status === col.id);
+              return (
+                <div key={col.id} className={`rounded-sm border border-border border-t-4 ${col.border} bg-muted/20 flex flex-col max-h-[68vh]`}>
+                  <div className={`px-3 py-2 border-b border-border flex items-center justify-between text-xs font-extrabold ${col.header}`}>
+                    <span>{col.label}</span>
+                    <Badge tone="slate">{colItems.length}</Badge>
+                  </div>
+                  <div className="p-2.5 space-y-2 overflow-y-auto">
+                    {colItems.length === 0 ? (
+                      <p className="text-[11px] text-muted-foreground text-center py-6">No tasks</p>
+                    ) : (
+                      colItems.map((t) => (
+                        <div key={t.id} className="p-3 rounded-sm bg-surface border border-border shadow-2xs space-y-2 text-xs">
+                          <div className="flex items-start justify-between gap-1.5">
+                            <button type="button" onClick={() => openEdit(t)} className="font-bold text-left hover:text-primary cursor-pointer">{t.title}</button>
+                            <Badge tone={t.priority === "URGENT" || t.priority === "HIGH" ? "rose" : "blue"}>{t.priority}</Badge>
+                          </div>
+                          {t.description && <p className="text-[11px] text-muted-foreground line-clamp-2">{t.description}</p>}
+                          <div className="flex items-center justify-between pt-1.5 border-t border-border/60">
+                            <UserAvatar name={t.assignedTo?.fullName} avatarUrl={t.assignedTo?.avatarUrl} size="xs" />
+                            <span className="font-mono text-[10.5px] text-muted-foreground">{t.dueDate ? String(t.dueDate).slice(0, 10) : "—"}</span>
+                          </div>
+                          <div className="flex justify-between gap-1 pt-1">
+                            {col.id !== "DONE" && (
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                className="h-6 px-2 text-[10.5px] flex-1"
+                                onClick={() => statusMut.mutate({ id: t.id, nextStatus: col.id === "TODO" ? "IN_PROGRESS" : col.id === "IN_PROGRESS" ? "REVIEW" : "DONE" })}
+                              >
+                                Move → {col.id === "TODO" ? "In Progress" : col.id === "IN_PROGRESS" ? "Review" : "Done"}
+                              </Button>
+                            )}
+                            {perm.canDelete && (
+                              <Button size="icon" variant="ghost" className="h-6 w-6 text-danger" onClick={() => delMut.mutate(t.id)}>
+                                <Trash2 size={11} />
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
                 </div>
-                <div className="p-2.5 space-y-2 overflow-y-auto">
-                  {colItems.length === 0 ? (
-                    <p className="text-[11px] text-muted-foreground text-center py-6">No tasks</p>
-                  ) : (
-                    colItems.map((t) => (
-                      <div key={t.id} className="p-3 rounded-sm bg-surface border border-border shadow-2xs space-y-2 text-xs">
-                        <div className="flex items-start justify-between gap-1.5">
-                          <button type="button" onClick={() => openEdit(t)} className="font-bold text-left hover:text-primary cursor-pointer">{t.title}</button>
-                          <Badge tone={t.priority === "URGENT" || t.priority === "HIGH" ? "rose" : "blue"}>{t.priority}</Badge>
-                        </div>
-                        {t.description && <p className="text-[11px] text-muted-foreground line-clamp-2">{t.description}</p>}
-                        <div className="flex items-center justify-between pt-1.5 border-t border-border/60">
-                          <UserAvatar name={t.assignedTo?.fullName} avatarUrl={t.assignedTo?.avatarUrl} size="xs" />
-                          <span className="font-mono text-[10.5px] text-muted-foreground">{t.dueDate ? String(t.dueDate).slice(0, 10) : "—"}</span>
-                        </div>
-                        <div className="flex justify-between gap-1 pt-1">
-                          {col.id !== "DONE" && (
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              className="h-6 px-2 text-[10.5px] flex-1"
-                              onClick={() => statusMut.mutate({ id: t.id, nextStatus: col.id === "TODO" ? "IN_PROGRESS" : col.id === "IN_PROGRESS" ? "REVIEW" : "DONE" })}
-                            >
-                              Move → {col.id === "TODO" ? "In Progress" : col.id === "IN_PROGRESS" ? "Review" : "Done"}
-                            </Button>
-                          )}
-                          {perm.canDelete && (
-                            <Button size="icon" variant="ghost" className="h-6 w-6 text-danger" onClick={() => delMut.mutate(t.id)}>
-                              <Trash2 size={11} />
-                            </Button>
-                          )}
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        )
       )}
 
       <AppPopup

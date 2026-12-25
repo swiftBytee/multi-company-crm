@@ -13,7 +13,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
     return (
       <div className="relative flex items-center w-full">
         {leftIcon && (
-          <span className="absolute left-2.5 text-muted-foreground pointer-events-none flex items-center">
+          <span className="absolute left-3 text-slate-500 dark:text-slate-400 pointer-events-none flex items-center">
             {leftIcon}
           </span>
         )}
@@ -22,14 +22,14 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
           type={type}
           className={cn(
             "inputField",
-            leftIcon && "pl-8",
-            rightIcon && "pr-9",
+            leftIcon && "pl-9",
+            rightIcon && "pr-10",
             className
           )}
           {...props}
         />
         {rightIcon && (
-          <span className="absolute right-2.5 flex items-center">{rightIcon}</span>
+          <span className="absolute right-3 flex items-center">{rightIcon}</span>
         )}
       </div>
     );

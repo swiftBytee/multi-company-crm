@@ -1,6 +1,6 @@
 {
   "name": "saampark-erp-backend",
-  "version": "1.0.0",
+  "version": "2.21.0",
   "description": "Saampark Multi-Tenant Database-per-Tenant ERP Backend (Company 1: Saampark Technology & Research PVT LTD)",
   "main": "dist/server.js",
   "scripts": {

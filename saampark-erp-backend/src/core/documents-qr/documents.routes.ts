@@ -16,12 +16,51 @@ router.get("/id-cards", documentsController.listIdCards);
 
 router.get("/id-cards/:id", documentsController.getIdCards);
 
+const idCardDesignSchema = z.object({
+  cardOrientation: z.enum(["VERTICAL", "HORIZONTAL"]).optional(),
+  accentColorHex: z.string().optional(),
+  headerTitle: z.string().optional(),
+  headerSubtitle: z.string().optional(),
+  footerNote: z.string().optional(),
+  customLogoUrl: z.string().optional().nullable(),
+  authorizedSignatory: z.string().optional(),
+  signatureImageUrl: z.string().optional().nullable(),
+  emergencyHelpline: z.string().optional().nullable(),
+  backInstructions: z.string().optional(),
+  backAddress: z.string().optional(),
+  customFields: z.array(z.object({
+    label: z.string(),
+    value: z.string(),
+    side: z.enum(["FRONT", "BACK"]).default("FRONT"),
+  })).optional(),
+  showBloodGroup: z.boolean().optional(),
+  showDepartment: z.boolean().optional(),
+  showValidUntil: z.boolean().optional(),
+  showQrCode: z.boolean().optional(),
+}).optional();
+
 router.post("/id-cards/issue", requireAdminOrSuperAdmin, validateBody(z.object({
   employeeId: z.string().uuid(),
   templateId: z.string().uuid().optional(),
-  validUntil: z.string().optional(),
+  validUntil: z.string().optional().nullable(),
+  holderPhotoUrl: z.string().optional().nullable(),
+  designationLabel: z.string().optional(),
+  departmentLabel: z.string().optional().nullable(),
+  bloodGroup: z.string().optional().nullable(),
+  emergencyPhone: z.string().optional().nullable(),
+  designConfig: idCardDesignSchema,
   allowNonFullTimeOverride: z.boolean().default(false),
 })), documentsController.issueIdCards);
+
+router.patch("/id-cards/:id", requireAdminOrSuperAdmin, validateBody(z.object({
+  validUntil: z.string().optional().nullable(),
+  holderPhotoUrl: z.string().optional().nullable(),
+  designationLabel: z.string().optional(),
+  departmentLabel: z.string().optional().nullable(),
+  bloodGroup: z.string().optional().nullable(),
+  emergencyPhone: z.string().optional().nullable(),
+  designConfig: idCardDesignSchema,
+})), documentsController.updateIdCards);
 
 router.post("/id-cards/:id/revoke", requireAdminOrSuperAdmin, validateBody(z.object({ reason: z.string().min(3) })), documentsController.revokeIdCards);
 

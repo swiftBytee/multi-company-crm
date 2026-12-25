@@ -11,6 +11,8 @@ import {
 import { toast } from "sonner";
 import { apiClient, resolveUploadUrl } from "@/common/utility/apiClient";
 import { DataTable } from "@/common/components/DataTable";
+import { useServerTableState } from "@/common/hooks/useServerTableState";
+import { usePaginatedApi } from "@/common/hooks/usePaginatedApi";
 import { KpiCard } from "@/common/components/KpiCard";
 import { RowActions } from "@/common/components/RowActions";
 import { Tabs } from "@/common/components/Tabs";
@@ -56,15 +58,21 @@ export function LegalServicesIndex() {
   const [filterTab, setFilterTab] = useState("ALL");
 
   const activeFinancialYear = useTenantStore((s) => s.activeFinancialYear);
-  const { data: records = [], isLoading } = useQuery({ queryKey: ["erp-legal", activeFinancialYear], queryFn: async () => (await apiClient.get<LegalRecord[]>("/api/legal-services/records", { financialYear: activeFinancialYear !== "ALL" ? activeFinancialYear : undefined })).data });
-  const { data: categories = [] } = useQuery({ queryKey: ["erp-legal-cats"], queryFn: async () => (await apiClient.get<Array<{ id: string; name: string; code: string }>>("/api/legal-services/categories")).data });
-  const { data: clients = [] } = useQuery({ queryKey: ["erp-clients", null], queryFn: async () => (await apiClient.get<Array<{ id: string; companyName: string; clientCode: string }>>("/api/crm/clients")).data });
+  const tbl = useServerTableState({ defaultLimit: 15, defaultSortBy: "dueOrExpiryDate", defaultSortOrder: "asc" });
+  const { data: legalRes, isLoading, isFetching } = usePaginatedApi<LegalRecord, { totalAll: number; overdueCount: number; dueSoonCount: number; completedCount: number }>(
+    ["erp-legal", activeFinancialYear, filterTab],
+    "/api/legal-services/records",
+    { ...tbl.queryParams, filterTab: filterTab !== "ALL" ? filterTab : undefined, financialYear: activeFinancialYear !== "ALL" ? activeFinancialYear : undefined }
+  );
+  const records = legalRes?.items ?? [];
+  const legalSummary = legalRes?.meta.summary;
+  const { data: categories = [] } = useQuery({ queryKey: ["erp-legal-cats", "all"], queryFn: async () => (await apiClient.get<Array<{ id: string; name: string; code: string }>>("/api/legal-services/categories", { all: "true" })).data });
+  const { data: clients = [] } = useQuery({ queryKey: ["erp-clients", "all"], queryFn: async () => (await apiClient.get<Array<{ id: string; companyName: string; clientCode: string }>>("/api/crm/clients", { all: "true" })).data });
   const { data: branches = [] } = useQuery({
-    queryKey: ["topbar-branches"],
-    queryFn: async () =>
-      (await apiClient.get<Array<{ id: string; name: string; branchCode: string; subBranches?: Array<{ id: string; name: string; subBranchCode: string }> }>>("/api/org/branches")).data,
+    queryKey: ["topbar-branches", "all"],
+    queryFn: async () => (await apiClient.get<Array<{ id: string; name: string; branchCode: string; subBranches?: Array<{ id: string; name: string; subBranchCode: string }> }>>("/api/org/branches", { all: "true" })).data,
   });
-  const { data: users = [] } = useQuery({ queryKey: ["rbac-users"], queryFn: async () => (await apiClient.get<Array<{ id: string; fullName: string }>>("/api/rbac/users")).data });
+  const { data: users = [] } = useQuery({ queryKey: ["rbac-users", "all"], queryFn: async () => (await apiClient.get<Array<{ id: string; fullName: string }>>("/api/rbac/users", { all: "true" })).data });
 
   const [createOpen, setCreateOpen] = useState(false);
   const [clientId, setClientId] = useState("");
@@ -157,9 +165,10 @@ export function LegalServicesIndex() {
     return { ...r, days, isOverdue: !closed && days < 0, isDueSoon: !closed && days >= 0 && days <= 30 };
   }), [records]);
 
-  const overdueCount = enriched.filter((r) => r.isOverdue).length;
-  const dueSoonCount = enriched.filter((r) => r.isDueSoon).length;
-  const completedCount = enriched.filter((r) => r.status === "RENEWED" || r.status === "FILED_COMPLETED").length;
+  const totalAll = legalSummary?.totalAll ?? legalRes?.meta.total ?? enriched.length;
+  const overdueCount = legalSummary?.overdueCount ?? enriched.filter((r) => r.isOverdue).length;
+  const dueSoonCount = legalSummary?.dueSoonCount ?? enriched.filter((r) => r.isDueSoon).length;
+  const completedCount = legalSummary?.completedCount ?? enriched.filter((r) => r.status === "RENEWED" || r.status === "FILED_COMPLETED").length;
 
   const filtered = useMemo(() => {
     if (filterTab === "OVERDUE") return enriched.filter((r) => r.isOverdue);
@@ -251,16 +260,16 @@ export function LegalServicesIndex() {
 
       <Tabs
         activeTab={filterTab}
-        onChange={setFilterTab}
+        onChange={(v) => { setFilterTab(v); tbl.setPage(1); }}
         tabs={[
-          { id: "ALL", label: `All (${enriched.length})` },
+          { id: "ALL", label: `All (${totalAll})` },
           { id: "OVERDUE", label: `Overdue (${overdueCount})` },
           { id: "DUE_SOON", label: `Due in 30 Days (${dueSoonCount})` },
           { id: "DONE", label: `Renewed / Filed (${completedCount})` },
         ]}
       />
 
-      <DataTable columns={columns} data={filtered} isLoading={isLoading} searchPlaceholder="Search record code, title, client, registration no..." />
+      <DataTable columns={columns} data={enriched} isLoading={isLoading} serverPagination={tbl.bindServerPagination(legalRes?.meta, isFetching)} searchPlaceholder="Search record code, title, client, registration no..." />
 
       <AppPopup visible={createOpen} onClose={() => setCreateOpen(false)} title="Add Client Legal & Compliance Service" size="lg" footer={<><Button onClick={() => createMut.mutate()} isLoading={createMut.isPending} disabled={!clientId || !categoryId || !title}>Save &amp; Schedule Reminders</Button><Button variant="secondary" onClick={() => setCreateOpen(false)}>Cancel</Button></>}>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

@@ -1,6 +1,7 @@
 import { EmailPurpose, Prisma, PublicOrderStatus, ServiceDeliveryTarget } from "@prisma/client";
 import { asyncHandler } from "../../shared/asyncHandler";
 import { sendSuccess } from "../../shared/response";
+import { buildDateRangeFilter, parsePagination, pickOrderBy, sendPaginated } from "../../shared/pagination";
 import { AppError } from "../../shared/errors";
 import { env } from "../../config/env";
 import { nextDocumentNumber } from "../../shared/finance";
@@ -56,20 +57,42 @@ export const listSummary = asyncHandler(async (req, res) => {
 
 // --- 2. List All E-Commerce Orders ---
 export const listOrders = asyncHandler(async (req, res) => {
+  const p = parsePagination(req, { defaultLimit: 15, defaultSortBy: "createdAt" });
   const branchWhere = await buildBranchOnlyWhere(req);
-  const rows = await req.tenantDb.publicPurchaseOrder.findMany({
-    where: {
-      ...branchWhere,
-      ...(req.query.status ? { status: String(req.query.status) as PublicOrderStatus } : {}),
-    },
-    include: {
-      branch: { select: { id: true, branchCode: true, name: true } },
-      client: { select: { id: true, clientCode: true, companyName: true } },
-      verifiedBy: { select: { id: true, fullName: true, avatarUrl: true } },
-    },
-    orderBy: { createdAt: "desc" },
-  });
-  return sendSuccess(res, rows);
+  const dateRange = buildDateRangeFilter(p);
+  const where = {
+    ...branchWhere,
+    ...(req.query.status ? { status: String(req.query.status) as PublicOrderStatus } : {}),
+    ...(dateRange ? { createdAt: dateRange } : {}),
+    ...(p.search
+      ? {
+          OR: [
+            { orderNo: { contains: p.search } },
+            { customerName: { contains: p.search } },
+            { companyName: { contains: p.search } },
+            { email: { contains: p.search } },
+            { phone: { contains: p.search } },
+            { paymentReference: { contains: p.search } },
+          ],
+        }
+      : {}),
+  };
+  const orderBy = pickOrderBy(p, ["createdAt", "orderNo", "grandTotal", "status"], { createdAt: "desc" });
+  const [rows, total] = await Promise.all([
+    req.tenantDb.publicPurchaseOrder.findMany({
+      where,
+      include: {
+        branch: { select: { id: true, branchCode: true, name: true } },
+        client: { select: { id: true, clientCode: true, companyName: true } },
+        verifiedBy: { select: { id: true, fullName: true, avatarUrl: true } },
+      },
+      orderBy,
+      skip: p.skip,
+      take: p.take,
+    }),
+    req.tenantDb.publicPurchaseOrder.count({ where }),
+  ]);
+  return sendPaginated(res, rows, total, p);
 });
 
 // --- 3. Single Order Detail ---
@@ -236,23 +259,44 @@ export const cancelOrders = asyncHandler(async (req, res) => {
 
 // --- 8. Storefront Catalog Management (List + Update + Cover Upload) ---
 export const listCatalog = asyncHandler(async (req, res) => {
-  const services = await req.tenantDb.serviceMaster.findMany({
-    where: { isActive: true },
-    include: {
-      category: { select: { id: true, name: true, slug: true } },
-      plans: { where: { isActive: true }, select: { id: true, name: true, billingCycle: true, basePrice: true, setupFee: true, _count: { select: { deliverableTemplates: true } } }, orderBy: { basePrice: "asc" } },
-      _count: { select: { engagements: true, invoiceItems: true } },
-    },
-    orderBy: [{ isPublishedOnWeb: "desc" }, { isFeatured: "desc" }, { name: "asc" }],
-  });
+  const p = parsePagination(req, { defaultLimit: 12 });
+  const where = {
+    isActive: true,
+    ...(p.search
+      ? {
+          OR: [
+            { name: { contains: p.search } },
+            { code: { contains: p.search } },
+            { slug: { contains: p.search } },
+            { category: { name: { contains: p.search } } },
+          ],
+        }
+      : {}),
+  };
+  const [services, total] = await Promise.all([
+    req.tenantDb.serviceMaster.findMany({
+      where,
+      include: {
+        category: { select: { id: true, name: true, slug: true } },
+        plans: { where: { isActive: true }, select: { id: true, name: true, billingCycle: true, basePrice: true, setupFee: true, _count: { select: { deliverableTemplates: true } } }, orderBy: { basePrice: "asc" } },
+        _count: { select: { engagements: true, invoiceItems: true } },
+      },
+      orderBy: [{ isPublishedOnWeb: "desc" }, { isFeatured: "desc" }, { name: "asc" }],
+      skip: p.skip,
+      take: p.take,
+    }),
+    req.tenantDb.serviceMaster.count({ where }),
+  ]);
 
-  return sendSuccess(
+  return sendPaginated(
     res,
     services.map((s) => ({
       ...s,
       resolvedSlug: toPublicServiceSlug(s),
       resolvedDeliveryTarget: inferDeliveryTarget(s),
-    }))
+    })),
+    total,
+    p
   );
 });
 
@@ -288,15 +332,38 @@ export const createCatalogThumbnail = asyncHandler(async (req, res) => {
 
 // --- 9. Public Website Enquiries Feed ---
 export const listEnquiries = asyncHandler(async (req, res) => {
+  const p = parsePagination(req, { defaultLimit: 15, defaultSortBy: "createdAt" });
   const branchWhere = await buildBranchOnlyWhere(req);
-  const leads = await req.tenantDb.lead.findMany({
-    where: { deletedAt: null, source: { contains: "Website" }, ...branchWhere },
-    include: {
-      interestedCat: { select: { name: true } },
-      assignedTo: { select: { id: true, fullName: true, avatarUrl: true } },
-    },
-    orderBy: { createdAt: "desc" },
-    take: 100,
-  });
-  return sendSuccess(res, leads);
+  const dateRange = buildDateRangeFilter(p);
+  const where = {
+    deletedAt: null,
+    source: { contains: "Website" },
+    ...branchWhere,
+    ...(dateRange ? { createdAt: dateRange } : {}),
+    ...(p.search
+      ? {
+          OR: [
+            { leadCode: { contains: p.search } },
+            { businessName: { contains: p.search } },
+            { primaryContact: { contains: p.search } },
+            { phone: { contains: p.search } },
+            { email: { contains: p.search } },
+          ],
+        }
+      : {}),
+  };
+  const [leads, total] = await Promise.all([
+    req.tenantDb.lead.findMany({
+      where,
+      include: {
+        interestedCat: { select: { name: true } },
+        assignedTo: { select: { id: true, fullName: true, avatarUrl: true } },
+      },
+      orderBy: { createdAt: "desc" },
+      skip: p.skip,
+      take: p.take,
+    }),
+    req.tenantDb.lead.count({ where }),
+  ]);
+  return sendPaginated(res, leads, total, p);
 });

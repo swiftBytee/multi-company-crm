@@ -1,28 +1,36 @@
 import { z } from "zod";
-import { EarningSourceType, EarningStatus, EmailPurpose, PayoutType, ProjectStatus, TaskPriority, TaskStatus, TicketStatus } from "@prisma/client";
+import { BillingTaxType, DiscountType, EarningSourceType, EarningStatus, EmailPurpose, InvoiceSourceType, InvoiceStatus, PayoutType, ProjectAddonStatus, ProjectStatus, TaskPriority, TaskStatus, TicketStatus, VerifiableDocType } from "@prisma/client";
+import { buildVerifyUrl, registerPublicQrDocument } from "../../shared/qr";
+import { dispatchMultiChannelMessage } from "../../shared/comms";
+import { syncInvoiceReminders } from "../../core/reminders/reminder.service";
 import { asyncHandler } from "../../shared/asyncHandler";
 import { sendSuccess } from "../../shared/response";
+import { buildDateRangeFilter, buildPaginationMeta, mergeDateRanges, paginateArray, parsePagination, pickOrderBy, sendPaginated } from "../../shared/pagination";
 import { AppError } from "../../shared/errors";
-import { nextDocumentNumber, round2 } from "../../shared/finance";
+import { computeLineTax, nextDocumentNumber, round2 } from "../../shared/finance";
 import { getFinancialYear, parseFinancialYearRange } from "../../shared/date";
 import { dispatchTenantEmail } from "../../shared/mailer";
 import { env } from "../../config/env";
 import { assertBranchAccess, buildBranchOnlyWhere, buildBranchScopeWhere } from "../../shared/middleware/branchScope";
 import { FALLBACK_TICKET_ROLE_SLUGS } from "../../config/constants";
 import { softDeleteEntity } from "../../core/audit-files/recycleBin.service";
-import { serializeTicketUploads, syncProjectCommissionEligibility, recalcProjectProgressFromMilestones, provisionComplimentaryOffersForProject } from "./project.service";
+import { getUnifiedTasksFeed, serializeTicketUploads, syncProjectCommissionEligibility, recalcProjectProgressFromMilestones, provisionComplimentaryOffersForProject } from "./project.service";
 
 // --- Projects ---
 export const listAll = asyncHandler(async (req, res) => {
+  const p = parsePagination(req, { defaultLimit: 15, defaultSortBy: "createdAt" });
   const isAdmin = req.user!.isSuperAdmin || ["super-admin", "admin"].includes(req.user!.activeRoleSlug);
   const userTeams = await req.tenantDb.teamMember.findMany({ where: { userId: req.user!.sub }, select: { teamId: true } });
   const teamIds = userTeams.map((t) => t.teamId);
 
   const branchWhere = req.user!.linkedClientId ? {} : await buildBranchScopeWhere(req);
-  const where = {
+  const fyRange = parseFinancialYearRange(req.query.financialYear ? String(req.query.financialYear) : null);
+  const dateRange = mergeDateRanges(fyRange, buildDateRangeFilter(p));
+
+  const baseWhere = {
     deletedAt: null,
     ...(req.user!.linkedClientId ? { clientId: req.user!.linkedClientId } : {}),
-    ...(parseFinancialYearRange(req.query.financialYear ? String(req.query.financialYear) : null) ? { createdAt: parseFinancialYearRange(String(req.query.financialYear))! } : {}),
+    ...(fyRange ? { createdAt: fyRange } : {}),
     ...branchWhere,
     ...(!isAdmin && !req.user!.linkedClientId
       ? {
@@ -36,17 +44,48 @@ export const listAll = asyncHandler(async (req, res) => {
       : {}),
   };
 
-  const rows = await req.tenantDb.project.findMany({
-    where,
-    include: {
-      client: { select: { id: true, companyName: true } },
-      assignments: { where: { isActive: true }, include: { user: { select: { id: true, fullName: true, avatarUrl: true } }, team: { select: { id: true, name: true } } } },
-      milestones: { orderBy: { sortOrder: "asc" } },
-      ...(isAdmin ? { commissionAllocations: { include: { user: { select: { id: true, fullName: true } } } } } : {}),
-    },
-    orderBy: { createdAt: "desc" },
+  const where = {
+    ...baseWhere,
+    ...(dateRange ? { createdAt: dateRange } : {}),
+    ...(req.query.status ? { status: String(req.query.status) as ProjectStatus } : {}),
+    ...(p.search
+      ? {
+          OR: [
+            { projectCode: { contains: p.search } },
+            { title: { contains: p.search } },
+            { client: { companyName: { contains: p.search } } },
+          ],
+        }
+      : {}),
+  };
+
+  const orderBy = pickOrderBy(p, ["createdAt", "title", "progressPercent", "deadlineDate", "status"], { createdAt: "desc" });
+  const nowDt = new Date();
+  const [rows, total, totalAll, completedCount, overdueCount, avgAgg] = await Promise.all([
+    req.tenantDb.project.findMany({
+      where,
+      include: {
+        client: { select: { id: true, companyName: true } },
+        assignments: { where: { isActive: true }, include: { user: { select: { id: true, fullName: true, avatarUrl: true } }, team: { select: { id: true, name: true } } } },
+        milestones: { orderBy: { sortOrder: "asc" } },
+        ...(isAdmin ? { commissionAllocations: { include: { user: { select: { id: true, fullName: true } } } } } : {}),
+      },
+      orderBy,
+      skip: p.skip,
+      take: p.take,
+    }),
+    req.tenantDb.project.count({ where }),
+    req.tenantDb.project.count({ where: baseWhere }),
+    req.tenantDb.project.count({ where: { ...baseWhere, status: ProjectStatus.COMPLETED } }),
+    req.tenantDb.project.count({ where: { ...baseWhere, status: { not: ProjectStatus.COMPLETED }, deadlineDate: { lt: nowDt } } }),
+    req.tenantDb.project.aggregate({ where: baseWhere, _avg: { progressPercent: true } }),
+  ]);
+
+  const activeCount = Math.max(0, totalAll - completedCount);
+  const avgProgress = Math.round(Number(avgAgg._avg.progressPercent || 0));
+  return sendPaginated(res, rows, total, p, {
+    summary: { totalAll, activeCount, completedCount, overdueCount, avgProgress },
   });
-  return sendSuccess(res, rows);
 });
 
 export const create = asyncHandler(async (req, res) => {
@@ -360,44 +399,134 @@ export const createComplimentaryOffers = asyncHandler(async (req, res) => {
 
 // Worker "My Earnings" Dashboard
 export const listMyEarnings = asyncHandler(async (req, res) => {
-  const rows = await req.tenantDb.userEarningLedger.findMany({
-    where: { userId: req.user!.sub },
-    include: {
-      project: { select: { id: true, projectCode: true, title: true, status: true } },
-      engagement: { select: { id: true, engagementCode: true } },
-      invoice: { select: { id: true, invoiceNo: true, status: true, balanceDue: true } },
-    },
-    orderBy: { createdAt: "desc" },
+  const p = parsePagination(req, { defaultLimit: 15 });
+  const where = { userId: req.user!.sub };
+  const [rows, total] = await Promise.all([
+    req.tenantDb.userEarningLedger.findMany({
+      where,
+      include: {
+        project: { select: { id: true, projectCode: true, title: true, status: true } },
+        engagement: { select: { id: true, engagementCode: true } },
+        invoice: { select: { id: true, invoiceNo: true, status: true, balanceDue: true } },
+      },
+      orderBy: { createdAt: "desc" },
+      skip: p.skip,
+      take: p.take,
+    }),
+    req.tenantDb.userEarningLedger.count({ where }),
+  ]);
+  return sendPaginated(res, rows, total, p);
+});
+
+// --- Unified "My Day / All Deadlines" Aggregator (Tasks + Leads + Projects + Milestones + DM Deliverables + Legal + Tickets) ---
+export const listUnifiedTasks = asyncHandler(async (req, res) => {
+  const p = parsePagination(req, { defaultLimit: 15 });
+  const isAdmin = req.user!.isSuperAdmin || ["super-admin", "admin"].includes(req.user!.activeRoleSlug);
+  const [branchOnlyWhere, branchScopeWhere] = await Promise.all([
+    buildBranchOnlyWhere(req),
+    buildBranchScopeWhere(req),
+  ]);
+  const feed = await getUnifiedTasksFeed(req.tenantDb, {
+    userId: req.user!.sub,
+    isAdmin,
+    filterAssignedToId: req.query.assignedToId ? String(req.query.assignedToId) : null,
+    branchOnlyWhere,
+    branchScopeWhere,
+    sourceFilter: req.query.source ? String(req.query.source) : null,
   });
-  return sendSuccess(res, rows);
+
+  const horizon = String(req.query.horizon || "ALL").toUpperCase();
+  const q = p.search.toLowerCase();
+  const filtered = feed.items.filter((it) => {
+    if (horizon === "TODAY" && !it.isToday) return false;
+    if (horizon === "OVERDUE" && !it.isOverdue) return false;
+    if (horizon === "UPCOMING" && (it.isOverdue || it.isToday || !it.dueDate)) return false;
+    if (p.month && (!it.dueDate || !it.dueDate.startsWith(p.month))) return false;
+    if (p.dateFrom && (!it.dueDate || it.dueDate < p.dateFrom)) return false;
+    if (p.dateTo && (!it.dueDate || it.dueDate > p.dateTo)) return false;
+    if (q) {
+      const hay = `${it.code} ${it.title} ${it.subtitle} ${it.source} ${it.priority} ${it.status} ${it.assignee?.fullName || ""}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const { items, total } = paginateArray(filtered, p);
+  return sendSuccess(
+    res,
+    { todayIso: feed.todayIso, summary: feed.summary, items },
+    "Success",
+    200,
+    buildPaginationMeta(total, p)
+  );
 });
 
 // --- Tasks ---
 export const listTasks = asyncHandler(async (req, res) => {
+  const p = parsePagination(req, { defaultLimit: 15, defaultSortBy: "dueDate", defaultSortOrder: "asc" });
   const isAdmin = req.user!.isSuperAdmin || ["super-admin", "admin"].includes(req.user!.activeRoleSlug);
   const branchOnlyWhere = await buildBranchOnlyWhere(req);
   const fyRange = parseFinancialYearRange(req.query.financialYear ? String(req.query.financialYear) : null);
+  const dateRange = buildDateRangeFilter(p);
+  const view = String(req.query.view || "").toUpperCase();
 
-  return sendSuccess(res, await req.tenantDb.task.findMany({
-    where: {
-      ...branchOnlyWhere,
-      ...(req.query.projectId ? { projectId: String(req.query.projectId) } : {}),
-      ...(req.query.engagementId ? { engagementId: String(req.query.engagementId) } : {}),
-      ...(req.query.assignedToId ? { assignedToId: String(req.query.assignedToId) } : {}),
-      ...(req.query.status ? { status: String(req.query.status) as TaskStatus } : {}),
-      ...(req.query.priority ? { priority: String(req.query.priority) as TaskPriority } : {}),
-      ...(fyRange ? { createdAt: fyRange } : {}),
-      ...(isAdmin ? {} : { assignedToId: req.user!.sub }),
-    },
-    include: {
-      branch: { select: { id: true, name: true, branchCode: true } },
-      project: { select: { id: true, projectCode: true, title: true } },
-      engagement: { select: { id: true, engagementCode: true, service: { select: { name: true } } } },
-      assignedTo: { select: { id: true, fullName: true, email: true, avatarUrl: true } },
-      createdBy: { select: { id: true, fullName: true, avatarUrl: true } },
-    },
-    orderBy: [{ dueDate: "asc" }, { createdAt: "desc" }],
-  }));
+  const baseWhere = {
+    ...branchOnlyWhere,
+    ...(req.query.projectId ? { projectId: String(req.query.projectId) } : {}),
+    ...(req.query.engagementId ? { engagementId: String(req.query.engagementId) } : {}),
+    ...(req.query.assignedToId ? { assignedToId: String(req.query.assignedToId) } : {}),
+    ...(fyRange ? { createdAt: fyRange } : {}),
+    ...(isAdmin ? {} : { assignedToId: req.user!.sub }),
+  };
+
+  const statusFilter = req.query.status
+    ? { status: String(req.query.status) as TaskStatus }
+    : view === "DONE"
+      ? { status: TaskStatus.DONE }
+      : view === "OPEN"
+        ? { status: { not: TaskStatus.DONE } }
+        : {};
+
+  const where = {
+    ...baseWhere,
+    ...statusFilter,
+    ...(req.query.priority ? { priority: String(req.query.priority) as TaskPriority } : {}),
+    ...(dateRange ? { dueDate: dateRange } : {}),
+    ...(p.search
+      ? {
+          OR: [
+            { title: { contains: p.search } },
+            { description: { contains: p.search } },
+            { project: { title: { contains: p.search } } },
+            { project: { projectCode: { contains: p.search } } },
+            { assignedTo: { fullName: { contains: p.search } } },
+          ],
+        }
+      : {}),
+  };
+
+  const orderBy = pickOrderBy(p, ["dueDate", "createdAt", "title", "priority", "status"], [{ dueDate: "asc" }, { createdAt: "desc" }]);
+  const [rows, total, totalAll, doneCount] = await Promise.all([
+    req.tenantDb.task.findMany({
+      where,
+      include: {
+        branch: { select: { id: true, name: true, branchCode: true } },
+        project: { select: { id: true, projectCode: true, title: true } },
+        engagement: { select: { id: true, engagementCode: true, service: { select: { name: true } } } },
+        assignedTo: { select: { id: true, fullName: true, email: true, avatarUrl: true } },
+        createdBy: { select: { id: true, fullName: true, avatarUrl: true } },
+      },
+      orderBy,
+      skip: p.skip,
+      take: p.take,
+    }),
+    req.tenantDb.task.count({ where }),
+    req.tenantDb.task.count({ where: baseWhere }),
+    req.tenantDb.task.count({ where: { ...baseWhere, status: TaskStatus.DONE } }),
+  ]);
+  return sendPaginated(res, rows, total, p, {
+    summary: { totalAll, doneCount, openCount: Math.max(0, totalAll - doneCount) },
+  });
 });
 
 export const createTasks = asyncHandler(async (req, res) => {
@@ -456,21 +585,44 @@ export const deleteTasks = asyncHandler(async (req, res) => {
 
 // --- Project-Scoped Client Support Tickets + Unassigned Broadcast ---
 export const listTickets = asyncHandler(async (req, res) => {
+  const p = parsePagination(req, { defaultLimit: 15, defaultSortBy: "createdAt" });
   const branchOnlyWhere = req.user!.linkedClientId ? {} : await buildBranchOnlyWhere(req);
+  const dateRange = buildDateRangeFilter(p);
   const where = {
     ...branchOnlyWhere,
     ...(req.user!.linkedClientId ? { clientId: req.user!.linkedClientId } : {}),
     ...(req.query.projectId ? { projectId: String(req.query.projectId) } : {}),
+    ...(req.query.status ? { status: String(req.query.status) as TicketStatus } : {}),
+    ...(req.query.priority ? { priority: String(req.query.priority) as TaskPriority } : {}),
+    ...(dateRange ? { createdAt: dateRange } : {}),
+    ...(p.search
+      ? {
+          OR: [
+            { ticketNo: { contains: p.search } },
+            { subject: { contains: p.search } },
+            { description: { contains: p.search } },
+            { client: { companyName: { contains: p.search } } },
+            { project: { projectCode: { contains: p.search } } },
+          ],
+        }
+      : {}),
   };
-  return sendSuccess(res, await req.tenantDb.supportTicket.findMany({
-    where,
-    include: {
-      client: { select: { companyName: true } },
-      project: { select: { projectCode: true, title: true } },
-      messages: { where: req.user!.linkedClientId ? { isInternalNote: false } : {}, orderBy: { createdAt: "asc" } },
-    },
-    orderBy: { createdAt: "desc" },
-  }));
+  const orderBy = pickOrderBy(p, ["createdAt", "ticketNo", "priority", "status"], { createdAt: "desc" });
+  const [rows, total] = await Promise.all([
+    req.tenantDb.supportTicket.findMany({
+      where,
+      include: {
+        client: { select: { companyName: true } },
+        project: { select: { projectCode: true, title: true } },
+        messages: { where: req.user!.linkedClientId ? { isInternalNote: false } : {}, orderBy: { createdAt: "asc" } },
+      },
+      orderBy,
+      skip: p.skip,
+      take: p.take,
+    }),
+    req.tenantDb.supportTicket.count({ where }),
+  ]);
+  return sendPaginated(res, rows, total, p);
 });
 
 export const createTickets = asyncHandler(async (req, res) => {
@@ -790,12 +942,11 @@ export const getById = asyncHandler(async (req, res) => {
     return m?.sourceProjectId === project.id || e.id === project.engagementId;
   });
 
-  const expenses = await req.tenantDb.expense.findMany({
-    where: { projectId: project.id, deletedAt: null },
-    include: { category: { select: { name: true } } },
-    orderBy: { expenseDate: "desc" },
-  });
-  return sendSuccess(res, { ...project, invoices, complimentaryEngagements, expenses });
+  const [expenses, addons] = await Promise.all([
+    req.tenantDb.expense.findMany({ where: { projectId: project.id, deletedAt: null }, include: { category: { select: { name: true } } }, orderBy: { expenseDate: "desc" } }),
+    req.tenantDb.projectAddon.findMany({ where: { projectId: project.id }, include: { invoice: { select: { id: true, invoiceNo: true, status: true, grandTotal: true, amountPaid: true, balanceDue: true, billingType: true } }, createdBy: { select: { id: true, fullName: true } } }, orderBy: { createdAt: "desc" } }),
+  ]);
+  return sendSuccess(res, { ...project, invoices, complimentaryEngagements, expenses, addons });
 });
 
 export const updateById = asyncHandler(async (req, res) => {
@@ -819,4 +970,108 @@ export const deleteById = asyncHandler(async (req, res) => {
     await softDeleteEntity(req.tenantDb, { moduleCode: "PROJECTS", entityType: "Project", entityId: existing.id, displayTitle: `${existing.projectCode} — ${existing.title}`, deletedById: req.user!.sub }),
     "Project moved to Recycle Bin"
   );
+});
+
+export const createProjectAddon = asyncHandler(async (req, res) => {
+  const project = await req.tenantDb.project.findUnique({ where: { id: req.params.id } });
+  if (!project || project.deletedAt) throw new AppError(404, "Project not found");
+  await assertBranchAccess(req, project.branchId, project.subBranchId);
+  const addon = await req.tenantDb.projectAddon.create({
+    data: {
+      projectId: project.id,
+      title: String(req.body.title).trim(),
+      description: req.body.description ? String(req.body.description).trim() : null,
+      amount: Number(req.body.amount),
+      gstRate: req.body.billingType === BillingTaxType.NON_GST ? 0 : Number(req.body.gstRate ?? 18),
+      billingType: req.body.billingType || BillingTaxType.GST,
+      status: ProjectAddonStatus.PENDING,
+      createdById: req.user!.sub,
+    },
+    include: { createdBy: { select: { id: true, fullName: true } } },
+  });
+  return sendSuccess(res, addon, "Project add-on created", 201);
+});
+
+export const updateProjectAddon = asyncHandler(async (req, res) => {
+  const existing = await req.tenantDb.projectAddon.findUnique({ where: { id: req.params.addonId }, include: { project: true } });
+  if (!existing) throw new AppError(404, "Project add-on not found");
+  await assertBranchAccess(req, existing.project.branchId, existing.project.subBranchId);
+  if (existing.invoiceId) throw new AppError(400, "Cannot edit an add-on after its invoice has been generated.");
+  const nextBillingType = (req.body.billingType || existing.billingType) as BillingTaxType;
+  const updated = await req.tenantDb.projectAddon.update({
+    where: { id: existing.id },
+    data: {
+      ...(req.body.title !== undefined ? { title: String(req.body.title).trim() } : {}),
+      ...(req.body.description !== undefined ? { description: req.body.description ? String(req.body.description).trim() : null } : {}),
+      ...(req.body.amount !== undefined ? { amount: Number(req.body.amount) } : {}),
+      ...(req.body.billingType !== undefined ? { billingType: nextBillingType } : {}),
+      ...(req.body.gstRate !== undefined || req.body.billingType !== undefined ? { gstRate: nextBillingType === BillingTaxType.NON_GST ? 0 : Number(req.body.gstRate ?? existing.gstRate) } : {}),
+    },
+  });
+  return sendSuccess(res, updated, "Project add-on updated");
+});
+
+export const deleteProjectAddon = asyncHandler(async (req, res) => {
+  const existing = await req.tenantDb.projectAddon.findUnique({ where: { id: req.params.addonId }, include: { project: true } });
+  if (!existing) throw new AppError(404, "Project add-on not found");
+  await assertBranchAccess(req, existing.project.branchId, existing.project.subBranchId);
+  if (existing.invoiceId) throw new AppError(400, "Cannot delete an add-on that already has a linked invoice.");
+  await req.tenantDb.projectAddon.delete({ where: { id: existing.id } });
+  return sendSuccess(res, { deleted: true }, "Project add-on deleted");
+});
+
+export const generateProjectAddonInvoice = asyncHandler(async (req, res) => {
+  const addon = await req.tenantDb.projectAddon.findUnique({ where: { id: req.params.addonId }, include: { project: { include: { client: true } } } });
+  if (!addon) throw new AppError(404, "Project add-on not found");
+  if (addon.invoiceId) throw new AppError(400, "An invoice has already been generated for this add-on.");
+  await assertBranchAccess(req, addon.project.branchId, addon.project.subBranchId);
+
+  const billingType = (req.body.billingType || addon.billingType || BillingTaxType.GST) as BillingTaxType;
+  const profile =
+    (await req.tenantDb.billingDesignProfile.findFirst({
+      where: { OR: [{ branchId: addon.project.branchId }, { branchId: null }] },
+      orderBy: [{ isDefault: "desc" }, { updatedAt: "desc" }],
+    })) ||
+    (await req.tenantDb.billingDesignProfile.findFirst({ orderBy: { updatedAt: "desc" } }));
+  if (!profile) throw new AppError(400, "No Billing Design Profile configured. Create one in Settings -> Billing Studio first.");
+
+  const gstRate = billingType === BillingTaxType.NON_GST ? 0 : Number(addon.gstRate || 0);
+  const line = computeLineTax({ billingType, quantity: 1, unitRate: Number(addon.amount), discountAmount: 0, gstRate, issuerStateCode: profile.stateCode, placeOfSupplyStateCode: addon.project.client.stateCode });
+  const rawTotal = line.taxableAmount + line.cgstAmount + line.sgstAmount + line.igstAmount;
+  const grandTotal = Math.round(rawTotal);
+  const roundOffAmount = round2(grandTotal - rawTotal);
+
+  const prefix = billingType === BillingTaxType.GST ? profile.gstInvoicePrefix : profile.nonGstInvoicePrefix;
+  const docTypeKey = billingType === BillingTaxType.GST ? "GST_INVOICE" : "NON_GST_INVOICE";
+  const invoiceNo = await nextDocumentNumber(req.tenantDb, { docType: docTypeKey, prefix, financialYear: getFinancialYear(), branchId: addon.project.branchId, subBranchId: addon.project.subBranchId });
+  const dueDate = req.body.dueDate ? new Date(req.body.dueDate) : new Date(Date.now() + 7 * 86400000);
+  const showDueDate = req.body.showDueDate !== false;
+
+  const created = await req.tenantDb.$transaction(async (tx) => {
+    const inv = await tx.invoice.create({
+      data: {
+        sourceType: InvoiceSourceType.PROJECT, billingType, invoiceNo, branchId: addon.project.branchId, subBranchId: addon.project.subBranchId, billingProfileId: profile.id, clientId: addon.project.clientId, projectId: addon.project.id, dueDate, showDueDate, placeOfSupplyStateCode: addon.project.client.stateCode ?? profile.stateCode, subtotal: line.taxableAmount, discountType: DiscountType.FLAT, discountValue: 0, discountAmount: 0, cgstAmount: line.cgstAmount, sgstAmount: line.sgstAmount, igstAmount: line.igstAmount, roundOffAmount, grandTotal, amountPaid: 0, balanceDue: grandTotal, status: InvoiceStatus.UNPAID,
+        notes: `Project Add-on (${addon.project.projectCode}): ${addon.title}${addon.description ? ` — ${addon.description}` : ""}`,
+        items: { create: [{ itemType: "PROJECT", description: `${addon.project.projectCode} Add-on: ${addon.title}`, hsnSacCode: billingType === BillingTaxType.NON_GST ? null : "998314", unitLabel: "Add-on", quantity: 1, unitRate: Number(addon.amount), discountAmount: 0, taxableAmount: line.taxableAmount, gstRate, cgstAmount: line.cgstAmount, sgstAmount: line.sgstAmount, igstAmount: line.igstAmount, totalAmount: line.totalAmount }] },
+      },
+      include: { items: true },
+    });
+    await tx.projectAddon.update({ where: { id: addon.id }, data: { invoiceId: inv.id, status: ProjectAddonStatus.INVOICED } });
+    await registerPublicQrDocument(tx, { docType: billingType === BillingTaxType.GST ? VerifiableDocType.GST_INVOICE : VerifiableDocType.NON_GST_INVOICE, entityId: inv.id, branchId: inv.branchId, documentNumber: inv.invoiceNo, holderName: addon.project.client.companyName, issuedDate: inv.invoiceDate, verifyToken: inv.publicVerifyToken, statusLabel: "UNPAID", metaSummaryJson: { billingType: inv.billingType, grandTotal: Number(inv.grandTotal), balanceDue: Number(inv.balanceDue) } });
+    return inv;
+  });
+
+  await syncInvoiceReminders(req.tenantDb, created.id);
+  const verifyUrl = await buildVerifyUrl(req.tenantDb, docTypeKey, created.invoiceNo, created.publicVerifyToken);
+  if (req.body.sendImmediately) {
+    void dispatchMultiChannelMessage(req.tenantDb, {
+      branchId: created.branchId, subBranchId: created.subBranchId, purpose: EmailPurpose.BILLING_INVOICE,
+      toEmail: addon.project.client.email, toPhone: addon.project.client.whatsappPhone || addon.project.client.phone, recipientName: addon.project.client.primaryContact || addon.project.client.companyName,
+      subject: `Add-on Invoice ${created.invoiceNo} — ₹${Number(created.grandTotal).toLocaleString("en-IN")}`,
+      htmlBody: `<p>Dear ${addon.project.client.primaryContact || addon.project.client.companyName},</p><p>Invoice <b>${created.invoiceNo}</b> has been issued for project add-on <b>${addon.title}</b> (${addon.project.projectCode}) totaling <b>₹${Number(created.grandTotal).toLocaleString("en-IN")}</b>.</p><p><a href="${verifyUrl}">View &amp; Verify Invoice Online</a></p>`,
+      textBody: `Add-on Invoice ${created.invoiceNo} (${addon.title}) for ₹${Number(created.grandTotal).toLocaleString("en-IN")}. View: ${verifyUrl}`,
+      templateCode: "INVOICE_DISPATCH", entityType: "Invoice", entityId: created.id, sentByUserId: req.user!.sub,
+    });
+  }
+  return sendSuccess(res, { invoice: created, verifyUrl }, `Add-on invoice ${created.invoiceNo} generated`, 201);
 });

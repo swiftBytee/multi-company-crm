@@ -10,6 +10,7 @@ import { UserTable } from "./components/UserTable";
 import { UserForm } from "./components/UserForm";
 import { UserAssignmentsModal } from "./components/UserAssignmentsModal";
 import { ResetPasswordModal } from "./components/ResetPasswordModal";
+import { ChangeContactOtpModal } from "./components/ChangeContactOtpModal";
 
 export function UsersIndex() {
   const { data = [], isLoading } = useGlobalUsers();
@@ -18,15 +19,17 @@ export function UsersIndex() {
   });
   const [roleTarget, setRoleTarget] = React.useState<GlobalUserRecord | null>(null);
   const [pwdTarget, setPwdTarget] = React.useState<GlobalUserRecord | null>(null);
+  const [contactTarget, setContactTarget] = React.useState<GlobalUserRecord | null>(null);
 
   const freshRoleTarget = roleTarget ? data.find((u) => u.id === roleTarget.id) ?? roleTarget : null;
+  const freshContactTarget = contactTarget ? data.find((u) => u.id === contactTarget.id) ?? contactTarget : null;
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h1 className="text-lg font-extrabold text-foreground tracking-tight">Global Users</h1>
-          <p className="text-xs text-muted-foreground">Manage unified credentials and multi-company role assignments.</p>
+          <h1 className="text-lg font-extrabold text-foreground tracking-tight">Users &amp; Company Access</h1>
+          <p className="text-xs text-muted-foreground">Company-scoped user accounts, DOB, OTP-verified email/mobile changes &amp; multi-company roles.</p>
         </div>
         <Button size="sm" onClick={() => setFormState({ visible: true, mode: "Add", record: null })}>
           <Plus size={14} /> Add User
@@ -39,6 +42,7 @@ export function UsersIndex() {
         onEdit={(record) => setFormState({ visible: true, mode: "Edit", record })}
         onManageRoles={setRoleTarget}
         onResetPassword={setPwdTarget}
+        onChangeContactOtp={setContactTarget}
       />
 
       <UserForm
@@ -58,6 +62,12 @@ export function UsersIndex() {
         visible={Boolean(pwdTarget)}
         user={pwdTarget}
         onClose={() => setPwdTarget(null)}
+      />
+
+      <ChangeContactOtpModal
+        visible={Boolean(freshContactTarget)}
+        user={freshContactTarget}
+        onClose={() => setContactTarget(null)}
       />
     </div>
   );

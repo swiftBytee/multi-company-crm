@@ -6,6 +6,9 @@ import { Camera, Check, CheckCircle2, Clock, Crosshair, MapPin, Upload, X } from
 import { toast } from "sonner";
 import { apiClient } from "@/common/utility/apiClient";
 import { StatusBadge } from "@/common/components/StatusBadge";
+import { PaginationBar } from "@/common/components/PaginationBar";
+import { useServerTableState } from "@/common/hooks/useServerTableState";
+import { usePaginatedApi } from "@/common/hooks/usePaginatedApi";
 import { Badge } from "@/common/components/ui/badge";
 import { Button } from "@/common/components/ui/button";
 import { Label } from "@/common/components/ui/label";
@@ -44,11 +47,10 @@ export function AttendanceIndex() {
   const [regOut, setRegOut] = useState("18:30");
   const [regReason, setRegReason] = useState("");
 
-  const { data: regularizations = [] } = useQuery({
-    queryKey: ["hr-regularizations"],
-    queryFn: async () =>
-      (await apiClient.get<Array<{ id: string; attendanceDate: string; requestedInTime: string | null; requestedOutTime: string | null; reason: string; status: string; employee: { user: { fullName: string } } }>>("/api/hr/attendance/regularizations")).data,
-  });
+  const dailyTbl = useServerTableState({ defaultLimit: 15 });
+  const regTbl = useServerTableState({ defaultLimit: 10 });
+  const { data: regRes } = usePaginatedApi<{ id: string; attendanceDate: string; requestedInTime: string | null; requestedOutTime: string | null; reason: string; status: string; employee: { user: { fullName: string } } }>(["hr-regularizations"], "/api/hr/attendance/regularizations", regTbl.queryParams);
+  const regularizations = regRes?.items ?? [];
 
   const submitRegMut = useMutation({
     mutationFn: async () => apiClient.post("/api/hr/attendance/regularize", { attendanceDate: regDate, requestedInTime: regIn, requestedOutTime: regOut, reason: regReason }),
@@ -62,10 +64,8 @@ export function AttendanceIndex() {
     onError: (e) => toast.error(e instanceof Error ? e.message : "Failed"),
   });
 
-  const { data: daily = [], isLoading } = useQuery({
-    queryKey: ["hr-attendance-daily"],
-    queryFn: async () => (await apiClient.get<DailyRow[]>("/api/hr/attendance/daily")).data,
-  });
+  const { data: dailyRes, isLoading, isFetching: fetchingDaily } = usePaginatedApi<DailyRow>(["hr-attendance-daily"], "/api/hr/attendance/daily", dailyTbl.queryParams);
+  const daily = dailyRes?.items ?? [];
 
   const stopCamera = useCallback(() => {
     streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -219,7 +219,7 @@ export function AttendanceIndex() {
           <div className="px-4 py-3 border-b border-border flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-extrabold">Daily Attendance Register</h2>
             <div className="flex items-center gap-2">
-              <Badge tone="blue">{daily.length} Records</Badge>
+              <Badge tone="blue">{dailyRes?.meta.total ?? daily.length} Records</Badge>
               <Button size="sm" variant="secondary" onClick={() => setRegOpen(true)}>
                 <Clock size={12} /> Request Regularization
               </Button>
@@ -239,6 +239,9 @@ export function AttendanceIndex() {
               ))}
             </tbody>
           </table>
+          <div className="p-2.5 border-t border-border">
+            <PaginationBar compact page={dailyTbl.page} limit={dailyTbl.limit} total={dailyRes?.meta.total ?? daily.length} totalPages={dailyRes?.meta.totalPages} isFetching={fetchingDaily} onPageChange={dailyTbl.setPage} onLimitChange={dailyTbl.setLimit} />
+          </div>
         </div>
       </div>
 

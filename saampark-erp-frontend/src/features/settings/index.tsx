@@ -25,7 +25,7 @@ export function SettingsIndex() {
 
   const { data: branches = [] } = useQuery({
     queryKey: ["settings-branches"],
-    queryFn: async () => (await apiClient.get<Array<{ id: string; name: string; branchCode: string }>>("/api/org/branches")).data,
+    queryFn: async () => (await apiClient.get<Array<{ id: string; name: string; branchCode: string }>>("/api/org/branches", { all: "true" })).data,
   });
   const { data: smtpList = [] } = useQuery({
     queryKey: ["settings-smtp"],

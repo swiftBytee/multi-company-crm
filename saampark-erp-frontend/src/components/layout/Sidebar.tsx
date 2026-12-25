@@ -1,12 +1,13 @@
 "use client";
 
-import { Suspense, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, Lock, PanelLeftClose, PanelLeftOpen, Settings, X } from "lucide-react";
 import { apiClient } from "@/common/utility/apiClient";
 import { cn } from "@/common/utility/cn";
+import { UserAvatar } from "@/common/components/UserAvatar";
 import { useIsMobile } from "@/common/hooks/useIsMobile";
 import { useUIStore } from "@/store/useUIStore";
 import { useTenantStore } from "@/store/useTenantStore";
@@ -63,6 +64,7 @@ function SidebarInner() {
   const visibleItems = useMemo(
     () =>
       ERP_NAV_ITEMS.filter((item) => {
+        if (item.moduleCode === "SELF_PROFILE") return !user?.linkedClientId;
         if (item.subItems?.length) {
           return hasVisibleSubItem(item.subItems, canViewModule) || canViewModule(item.moduleCode);
         }
@@ -74,6 +76,28 @@ function SidebarInner() {
   const toggleMenu = (key: string) => {
     setOpenMenus((p) => ({ ...p, [key]: !p[key] }));
   };
+
+  const canViewWhatsapp = canViewModule("WHATSAPP");
+  const [liveWaUnread, setLiveWaUnread] = useState<number | null>(null);
+  const { data: waUnreadRes } = useQuery({
+    queryKey: ["whatsapp-unread-count"],
+    enabled: canViewWhatsapp,
+    queryFn: async () =>
+      (await apiClient.get<{ totalUnread: number; unreadChats: number }>("/api/whatsapp/unread-count")).data,
+  });
+
+  useEffect(() => {
+    if (!canViewWhatsapp) return;
+    const onMsg = (e: MessageEvent) => {
+      if (e.data?.type === "SAAMPARK_WA_UNREAD" && typeof e.data.totalUnread === "number") {
+        setLiveWaUnread(e.data.totalUnread);
+      }
+    };
+    window.addEventListener("message", onMsg);
+    return () => window.removeEventListener("message", onMsg);
+  }, [canViewWhatsapp]);
+
+  const waUnreadCount = liveWaUnread ?? waUnreadRes?.totalUnread ?? 0;
 
   return (
     <>
@@ -87,18 +111,15 @@ function SidebarInner() {
       <aside
         style={{ backgroundColor: "var(--sidebar-bg, #0A1128)" }}
         className={cn(
-          "fixed top-0 left-0 h-screen text-slate-200 border-r border-slate-800/80 flex flex-col z-50 transition-all duration-200",
+          "fixed top-0 left-0 h-screen text-slate-200 border-r border-white/10 shadow-[4px_0_28px_-6px_rgba(2,6,23,0.55)] flex flex-col z-50 transition-all duration-200",
           widthClass,
           isMobile && !isMobileDrawerOpen && "-translate-x-full"
         )}
       >
-        <div className="h-16 px-3 border-b border-slate-800/80 flex items-center justify-between gap-2 shrink-0">
+        <div className="h-16 px-3.5 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
           <Link href="/dashboard" onClick={() => isMobile && setMobileDrawerOpen(false)} className="flex items-center gap-2.5 min-w-0">
-            <div
-              style={{ backgroundColor: company?.accentColorHex || "#2563eb" }}
-              className="w-9 h-9 rounded-sm border border-white/15 flex items-center justify-center font-black text-white text-xs shrink-0 shadow-sm"
-            >
-              {(company?.code || "ERP").slice(0, 3)}
+            <div className="w-9 h-9 flex items-center justify-center shrink-0">
+              <img src="/logo.png" alt={company?.code || "SAAMPARK"} className="w-full h-full object-contain drop-shadow-[0_2px_10px_rgba(59,130,246,0.45)]" />
             </div>
             {showLabels && (
               <div className="min-w-0">
@@ -151,14 +172,19 @@ function SidebarInner() {
                     type="button"
                     onClick={() => toggleMenu(item.name)}
                     className={cn(
-                      "w-full flex items-center gap-2.5 px-2.5 py-2 rounded-sm text-xs font-semibold transition-all cursor-pointer",
+                      "w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold transition-all duration-150 cursor-pointer",
                       isActive
-                        ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-sm ring-1 ring-white/15"
-                        : "text-slate-200 hover:bg-slate-800/80 hover:text-white"
+                        ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-[0_8px_18px_-4px_rgba(37,99,235,0.6),inset_0_1px_0_rgba(255,255,255,0.28)]"
+                        : "text-slate-200 hover:bg-white/10 hover:text-white hover:translate-x-0.5"
                     )}
                   >
                     <Icon size={16} className="shrink-0" />
                     <span className="truncate flex-1 text-left">{item.name}</span>
+                    {item.moduleCode === "WHATSAPP" && waUnreadCount > 0 && (
+                      <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-500 px-1.5 text-[10px] font-bold text-white shadow-sm">
+                        {waUnreadCount > 99 ? "99+" : waUnreadCount}
+                      </span>
+                    )}
                     <ChevronDown size={14} className={cn("shrink-0 transition-transform", isOpen && "rotate-180")} />
                   </button>
                 ) : (
@@ -167,11 +193,11 @@ function SidebarInner() {
                     onClick={() => isMobile && setMobileDrawerOpen(false)}
                     title={!showLabels ? item.name : undefined}
                     className={cn(
-                      "flex items-center gap-2.5 py-2 rounded-sm text-xs font-semibold transition-all",
-                      showLabels ? "px-2.5" : "justify-center px-0",
+                      "flex items-center gap-2.5 py-2.5 rounded-xl text-xs font-semibold transition-all duration-150",
+                      showLabels ? "px-3" : "justify-center px-0",
                       isActive
-                        ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-sm ring-1 ring-white/15"
-                        : "text-slate-200 hover:bg-slate-800/80 hover:text-white"
+                        ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-[0_8px_18px_-4px_rgba(37,99,235,0.6),inset_0_1px_0_rgba(255,255,255,0.28)]"
+                        : "text-slate-200 hover:bg-white/10 hover:text-white hover:translate-x-0.5"
                     )}
                   >
                     <Icon size={16} className="shrink-0" />
@@ -267,7 +293,12 @@ function SidebarInner() {
                               subActive ? "bg-blue-400 ring-2 ring-blue-400/30" : "bg-slate-500"
                             )}
                           />
-                          <span className="truncate">{sub.name}</span>
+                          <span className="truncate flex-1">{sub.name}</span>
+                          {sub.href === "/whatsapp?tab=inbox" && waUnreadCount > 0 && (
+                            <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-500 px-1.5 text-[10px] font-bold text-white">
+                              {waUnreadCount > 99 ? "99+" : waUnreadCount}
+                            </span>
+                          )}
                         </Link>
                       );
                     })}
@@ -308,15 +339,15 @@ function SidebarInner() {
           <div className="p-2.5 border-t border-slate-800/80 bg-slate-900/60 shrink-0">
             <div className="flex items-center justify-between gap-2">
               <Link
-                href={`/users/${user.id}`}
+                href={user.linkedClientId ? `/clients/${user.linkedClientId}` : "/my-profile"}
                 onClick={() => isMobile && setMobileDrawerOpen(false)}
                 className={cn(
-                  "flex items-center gap-2 min-w-0 flex-1 p-1 rounded-sm hover:bg-slate-800/70 transition-colors",
+                  "flex items-center gap-2 min-w-0 flex-1 p-1 rounded-lg hover:bg-slate-800/70 transition-colors",
                   !showLabels && "justify-center"
                 )}
               >
-                <div className="relative w-8 h-8 rounded-full bg-blue-600/25 border border-blue-400/40 text-blue-200 flex items-center justify-center font-bold text-xs shrink-0">
-                  {user.fullName.slice(0, 1).toUpperCase()}
+                <div className="relative shrink-0">
+                  <UserAvatar name={user.fullName} avatarUrl={user.avatarUrl} size="md" showName={false} />
                   <span className="absolute bottom-0 right-0 w-2 h-2 rounded-full bg-emerald-500 border border-[#0A1128]" />
                 </div>
                 {showLabels && (

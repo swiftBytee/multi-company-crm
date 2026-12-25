@@ -19,6 +19,8 @@ router.patch("/rules/:id", requireSuperAdmin, validateBody(z.object({
 
 router.get("/requests", approvalController.listRequests);
 
+router.get("/requests/:id", approvalController.getRequestById);
+
 router.post("/requests/:id/decision", requireSuperAdmin, validateBody(z.object({
   decision: z.enum(["APPROVED", "REJECTED"]),
   reviewerRemarks: z.string().optional(),

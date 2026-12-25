@@ -23,12 +23,14 @@ import { Badge } from "@/common/components/ui/badge";
 import { Button } from "@/common/components/ui/button";
 import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
+import { PaginationBar } from "@/common/components/PaginationBar";
 import { useConfirm } from "@/common/hooks/useConfirm";
+import { useServerTableState } from "@/common/hooks/useServerTableState";
 import { useModulePermission, useTenantStore } from "@/store/useTenantStore";
 import { CompleteProjectModal } from "./components/CompleteProjectModal";
 import {
-  useAssignProject, useCreateProject, useCreateTask, useDeleteProject, useMyEarnings, useUpdateProject,
-  useProjects, useSetupProjectCommissions, useTasks, useUnassignProject,
+  useAssignProject, useCreateProject, useCreateTask, useDeleteProject, usePaginatedMyEarnings, useUpdateProject,
+  usePaginatedProjects, useSetupProjectCommissions, usePaginatedTasks, useUnassignProject,
   useUpdateTaskStatus, type ProjectRecord, type TaskRow,
 } from "./hooks/useProjects";
 
@@ -40,21 +42,35 @@ export function ProjectsIndex() {
   const [tab, setTab] = useState("projects");
 
   const activeFinancialYear = useTenantStore((s) => s.activeFinancialYear);
-  const { data: projects = [], isLoading } = useProjects(activeFinancialYear);
-  const { data: tasks = [], isLoading: loadingTasks } = useTasks();
-  const { data: earnings = [] } = useMyEarnings();
+  const projTbl = useServerTableState({ defaultLimit: 15, defaultSortBy: "createdAt" });
+  const taskTbl = useServerTableState({ defaultLimit: 15, defaultSortBy: "dueDate", defaultSortOrder: "asc" });
+  const earnTbl = useServerTableState({ defaultLimit: 15 });
+
+  const { data: projRes, isLoading, isFetching: fetchingProj } = usePaginatedProjects({
+    ...projTbl.queryParams,
+    financialYear: activeFinancialYear && activeFinancialYear !== "ALL" ? activeFinancialYear : undefined,
+  });
+  const { data: taskRes, isLoading: loadingTasks, isFetching: fetchingTasks } = usePaginatedTasks(taskTbl.queryParams);
+  const { data: earnRes, isFetching: fetchingEarn } = usePaginatedMyEarnings(earnTbl.queryParams);
+
+  const projects = projRes?.items ?? [];
+  const tasks = taskRes?.items ?? [];
+  const earnings = earnRes?.items ?? [];
+  const projSummary = projRes?.meta.summary;
+  const taskSummary = taskRes?.meta.summary;
+
   const { data: branches = [] } = useQuery({
-    queryKey: ["topbar-branches"],
+    queryKey: ["topbar-branches", "all"],
     queryFn: async () =>
-      (await apiClient.get<Array<{ id: string; name: string; branchCode: string; subBranches?: Array<{ id: string; name: string; subBranchCode: string }> }>>("/api/org/branches")).data,
+      (await apiClient.get<Array<{ id: string; name: string; branchCode: string; subBranches?: Array<{ id: string; name: string; subBranchCode: string }> }>>("/api/org/branches", { all: "true" })).data,
   });
   const { data: clients = [] } = useQuery({
-    queryKey: ["erp-clients", null],
-    queryFn: async () => (await apiClient.get<Array<{ id: string; companyName: string; clientCode: string }>>("/api/crm/clients")).data,
+    queryKey: ["erp-clients", "all"],
+    queryFn: async () => (await apiClient.get<Array<{ id: string; companyName: string; clientCode: string }>>("/api/crm/clients", { all: "true" })).data,
   });
   const { data: users = [] } = useQuery({
-    queryKey: ["rbac-users"],
-    queryFn: async () => (await apiClient.get<Array<{ id: string; fullName: string; email: string }>>("/api/rbac/users")).data,
+    queryKey: ["rbac-users", "all"],
+    queryFn: async () => (await apiClient.get<Array<{ id: string; fullName: string; email: string }>>("/api/rbac/users", { all: "true" })).data,
   });
 
   const confirm = useConfirm();
@@ -252,41 +268,44 @@ export function ProjectsIndex() {
 
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
         <KpiCard icon={FolderKanban} colorClass="bg-gradient-to-br from-blue-500 to-indigo-600" value={activeCount} label="Active Projects" badgeText={`${avgProgress}% Avg Progress`} badgeTone="blue" />
-        <KpiCard icon={CheckCircle2} colorClass="bg-gradient-to-br from-emerald-500 to-teal-600" value={completedCount} label="Completed Projects" badgeText={`${projects.length} Total`} badgeTone="emerald" />
-        <KpiCard icon={Clock} colorClass={overdueCount > 0 ? "bg-gradient-to-br from-rose-500 to-pink-600" : "bg-gradient-to-br from-amber-500 to-orange-600"} value={overdueCount} label="Past Deadline" badgeText={overdueCount > 0 ? "Needs Review" : "On Schedule"} badgeTone={overdueCount > 0 ? "rose" : "emerald"} />
-        <KpiCard icon={ListChecks} colorClass="bg-gradient-to-br from-violet-500 to-purple-600" value={tasks.filter((t) => t.status !== "DONE").length} label="Open Project Tasks" badgeText={`${tasks.length} Total Tasks`} badgeTone="purple" />
+        <KpiCard icon={CheckCircle2} colorClass="bg-gradient-to-br from-emerald-500 to-teal-600" value={projSummary?.completedCount ?? completedCount} label="Completed Projects" badgeText={`${projSummary?.totalAll ?? projRes?.meta.total ?? projects.length} Total`} badgeTone="emerald" />
+        <KpiCard icon={Clock} colorClass={(projSummary?.overdueCount ?? overdueCount) > 0 ? "bg-gradient-to-br from-rose-500 to-pink-600" : "bg-gradient-to-br from-amber-500 to-orange-600"} value={projSummary?.overdueCount ?? overdueCount} label="Past Deadline" badgeText={(projSummary?.overdueCount ?? overdueCount) > 0 ? "Needs Review" : "On Schedule"} badgeTone={(projSummary?.overdueCount ?? overdueCount) > 0 ? "rose" : "emerald"} />
+        <KpiCard icon={ListChecks} colorClass="bg-gradient-to-br from-violet-500 to-purple-600" value={taskSummary?.openCount ?? tasks.filter((t) => t.status !== "DONE").length} label="Open Project Tasks" badgeText={`${taskSummary?.totalAll ?? taskRes?.meta.total ?? tasks.length} Total Tasks`} badgeTone="purple" />
       </div>
 
       <Tabs
         activeTab={tab}
         onChange={setTab}
         tabs={[
-          { id: "projects", label: `Projects (${projects.length})` },
-          { id: "tasks", label: `Tasks (${tasks.length})` },
-          { id: "earnings", label: `My Earnings (${earnings.length})` },
+          { id: "projects", label: `Projects (${projSummary?.totalAll ?? projRes?.meta.total ?? projects.length})` },
+          { id: "tasks", label: `Tasks (${taskSummary?.totalAll ?? taskRes?.meta.total ?? tasks.length})` },
+          { id: "earnings", label: `My Earnings (${earnRes?.meta.total ?? earnings.length})` },
         ]}
       />
 
-      {tab === "projects" && <DataTable columns={projectColumns} data={projects} isLoading={isLoading} searchPlaceholder="Search project code, title, client..." />}
-      {tab === "tasks" && <DataTable columns={taskColumns} data={tasks} isLoading={loadingTasks} searchPlaceholder="Search tasks..." />}
+      {tab === "projects" && <DataTable columns={projectColumns} data={projects} isLoading={isLoading} serverPagination={projTbl.bindServerPagination(projRes?.meta, fetchingProj)} searchPlaceholder="Search project code, title, client..." />}
+      {tab === "tasks" && <DataTable columns={taskColumns} data={tasks} isLoading={loadingTasks} serverPagination={taskTbl.bindServerPagination(taskRes?.meta, fetchingTasks)} searchPlaceholder="Search tasks..." />}
       {tab === "earnings" && (
-        <div className="card-3d overflow-x-auto">
-          <table className="w-full text-xs">
-            <thead className="bg-muted border-b border-border">
-              <tr><th className="p-2.5 text-left">Source / Project</th><th className="p-2.5 text-left">Role</th><th className="p-2.5 text-right">Basis &amp; Rate</th><th className="p-2.5 text-right">Earned</th><th className="p-2.5 text-center">Status</th></tr>
-            </thead>
-            <tbody className="divide-y divide-border/70">
-              {earnings.length === 0 ? <tr><td colSpan={5} className="p-8 text-center text-muted-foreground">No commission earnings yet.</td></tr> : earnings.map((e) => (
-                <tr key={e.id}>
-                  <td className="p-2.5 font-bold">{e.sourceType} {e.project ? `• ${e.project.projectCode}` : ""} {e.invoice ? `• ${e.invoice.invoiceNo}` : ""}</td>
-                  <td className="p-2.5">{e.roleLabel}</td>
-                  <td className="p-2.5 text-right font-mono">₹{Number(e.grandTotalBasisAmount).toLocaleString("en-IN")} ({Number(e.rateApplied)}%)</td>
-                  <td className="p-2.5 text-right font-extrabold text-emerald-600">₹{Number(e.earnedAmount).toLocaleString("en-IN")}</td>
-                  <td className="p-2.5 text-center"><StatusBadge status={e.status} /></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="space-y-3">
+          <div className="card-3d overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="bg-muted border-b border-border">
+                <tr><th className="p-2.5 text-left">Source / Project</th><th className="p-2.5 text-left">Role</th><th className="p-2.5 text-right">Basis &amp; Rate</th><th className="p-2.5 text-right">Earned</th><th className="p-2.5 text-center">Status</th></tr>
+              </thead>
+              <tbody className="divide-y divide-border/70">
+                {earnings.length === 0 ? <tr><td colSpan={5} className="p-8 text-center text-muted-foreground">No commission earnings yet.</td></tr> : earnings.map((e) => (
+                  <tr key={e.id}>
+                    <td className="p-2.5 font-bold">{e.sourceType} {e.project ? `• ${e.project.projectCode}` : ""} {e.invoice ? `• ${e.invoice.invoiceNo}` : ""}</td>
+                    <td className="p-2.5">{e.roleLabel}</td>
+                    <td className="p-2.5 text-right font-mono">₹{Number(e.grandTotalBasisAmount).toLocaleString("en-IN")} ({Number(e.rateApplied)}%)</td>
+                    <td className="p-2.5 text-right font-extrabold text-emerald-600">₹{Number(e.earnedAmount).toLocaleString("en-IN")}</td>
+                    <td className="p-2.5 text-center"><StatusBadge status={e.status} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <PaginationBar page={earnTbl.page} limit={earnTbl.limit} total={earnRes?.meta.total ?? earnings.length} totalPages={earnRes?.meta.totalPages} isFetching={fetchingEarn} onPageChange={earnTbl.setPage} onLimitChange={earnTbl.setLimit} />
         </div>
       )}
 

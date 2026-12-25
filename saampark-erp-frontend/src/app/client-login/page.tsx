@@ -50,14 +50,22 @@ export default function ClientLoginPage() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-[#0A1128] via-[#132952] to-[#1d4ed8] flex items-center justify-center p-4">
-      <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-sm shadow-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-5">
-        <div className="text-center space-y-1.5">
-          <div className="w-12 h-12 rounded-sm bg-gradient-to-br from-blue-600 to-indigo-600 text-white mx-auto flex items-center justify-center shadow-md">
-            <ShieldCheck size={24} />
+    <div className="min-h-screen relative bg-gradient-to-br from-[#070d1f] via-[#0f1f44] to-[#1d4ed8] flex items-center justify-center p-4 overflow-hidden">
+      <div className="absolute inset-0 pointer-events-none">
+        <div className="absolute -top-24 -left-24 w-96 h-96 rounded-full bg-blue-500/20 blur-[120px]" />
+        <div className="absolute -bottom-24 -right-24 w-96 h-96 rounded-full bg-indigo-500/25 blur-[120px]" />
+      </div>
+      <div className="relative z-10 w-full max-w-md rounded-2xl bg-white/98 dark:bg-slate-900/95 backdrop-blur-xl border border-white/80 dark:border-slate-700/70 p-7 sm:p-9 space-y-5 shadow-[0_32px_80px_-16px_rgba(0,0,0,0.65),0_12px_30px_-8px_rgba(37,99,235,0.3),inset_0_1px_0_rgba(255,255,255,1)]">
+        <div className="text-center space-y-2">
+          <div className="flex justify-center">
+            <img
+              src="/saampark-logo.png"
+              alt="Saampark Technology & Research"
+              className="h-14 w-auto object-contain drop-shadow-[0_6px_18px_rgba(37,99,235,0.28)]"
+            />
           </div>
-          <h1 className="text-lg font-black tracking-tight text-foreground">Client 360° Portal Sign In</h1>
-          <p className="text-xs text-muted-foreground">
+          <h1 className="text-xl font-black tracking-tight text-slate-900 dark:text-white">Client 360° Portal Sign In</h1>
+          <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
             Track your projects, monthly deliverables, invoices, receipts, certificates &amp; support tickets.
           </p>
         </div>
@@ -91,7 +99,7 @@ export default function ClientLoginPage() {
         </form>
 
         <p className="text-[11px] text-center text-muted-foreground pt-2 border-t border-border">
-          Staff &amp; Admin members sign in via the Group SSO Portal.
+          Staff &amp; Admin member? <a href="/login" className="font-bold text-primary hover:underline">Sign in directly here</a>
         </p>
       </div>
     </div>

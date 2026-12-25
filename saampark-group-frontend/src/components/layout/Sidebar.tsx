@@ -38,16 +38,16 @@ export function Sidebar() {
 
       <aside
         className={cn(
-          "fixed top-0 left-0 h-screen bg-[#0A1128] text-slate-200 border-r border-slate-800/80 flex flex-col z-50 transition-all duration-200",
+          "fixed top-0 left-0 h-screen bg-gradient-to-b from-[#0a1229] via-[#0d1736] to-[#080f24] text-slate-200 border-r border-white/10 shadow-[4px_0_28px_-6px_rgba(2,6,23,0.55)] flex flex-col z-50 transition-all duration-200",
           widthClass,
           isMobile && !isMobileDrawerOpen && "-translate-x-full"
         )}
       >
         {/* Brand Header */}
-        <div className="h-16 px-3 border-b border-slate-800/80 flex items-center justify-between gap-2 shrink-0">
+        <div className="h-16 px-3.5 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
           <Link href="/dashboard" onClick={handleLinkClick} className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-sm bg-gradient-to-br from-blue-600 to-indigo-600 border border-white/15 flex items-center justify-center font-black text-white text-sm shrink-0 shadow-sm">
-              S
+            <div className="w-9 h-9 flex items-center justify-center shrink-0">
+              <img src="/logo.png" alt="Saampark" className="w-full h-full object-contain drop-shadow-[0_2px_10px_rgba(59,130,246,0.45)]" />
             </div>
             {showLabels && (
               <div className="min-w-0">

@@ -3,7 +3,9 @@
 import * as React from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Mail, Send } from "lucide-react";
+import { Eye, EyeOff, Lock, Mail, Send, ShieldCheck } from "lucide-react";
+import { apiClient } from "@/common/utility/apiClient";
+import { useAuthStore } from "@/store/useAuthStore";
 import { toast } from "sonner";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/common/components/ui/card";
 import { Button } from "@/common/components/ui/button";
@@ -21,8 +23,59 @@ const PURPOSE_OPTIONS = [
   { label: "ALERTS", value: "ALERTS" },
 ];
 
+const SMTP_UNLOCK_KEY = "saampark_smtp_reauth_until";
+
 export function GroupSmtpIndex() {
-  const { data: configs = [] } = useGroupSmtpList();
+  const authUser = useAuthStore((s) => s.user);
+  const [unlocked, setUnlocked] = React.useState(false);
+  const [reauthEmail, setReauthEmail] = React.useState(authUser?.email || "");
+  const [reauthPassword, setReauthPassword] = React.useState("");
+  const [showPwd, setShowPwd] = React.useState(false);
+  const [verifying, setVerifying] = React.useState(false);
+
+  React.useEffect(() => {
+    if (authUser?.email && !reauthEmail) setReauthEmail(authUser.email);
+  }, [authUser?.email, reauthEmail]);
+
+  React.useEffect(() => {
+    try {
+      const until = Number(sessionStorage.getItem(SMTP_UNLOCK_KEY) || "0");
+      if (until > Date.now()) setUnlocked(true);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const handleSecondLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reauthEmail.trim() || !reauthPassword) {
+      toast.error("Enter Super Admin email and password to unlock SMTP");
+      return;
+    }
+    setVerifying(true);
+    try {
+      await apiClient.post("/api/auth/reauth", {
+        email: reauthEmail.trim(),
+        password: reauthPassword,
+      });
+      sessionStorage.setItem(SMTP_UNLOCK_KEY, String(Date.now() + 15 * 60 * 1000));
+      setUnlocked(true);
+      setReauthPassword("");
+      toast.success("Second login verified — SMTP unlocked for 15 minutes");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Second login verification failed");
+    } finally {
+      setVerifying(false);
+    }
+  };
+
+  const lockSmtp = () => {
+    try { sessionStorage.removeItem(SMTP_UNLOCK_KEY); } catch { /* ignore */ }
+    setUnlocked(false);
+    toast.info("Group SMTP locked");
+  };
+
+  const { data: configs = [] } = useGroupSmtpList(unlocked);
   const upsertMutation = useUpsertGroupSmtp();
   const testMutation = useTestGroupSmtp();
   const [testEmail, setTestEmail] = React.useState("");
@@ -62,11 +115,74 @@ export function GroupSmtpIndex() {
     }
   };
 
+  if (!unlocked) {
+    return (
+      <div className="max-w-md mx-auto mt-10">
+        <Card>
+          <CardHeader>
+            <div className="flex items-center gap-2.5">
+              <div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-600 border border-amber-500/30 flex items-center justify-center shrink-0">
+                <Lock size={18} />
+              </div>
+              <div>
+                <CardTitle>2nd Login Required — Group SMTP</CardTitle>
+                <CardDescription>Re-authenticate with Super Admin credentials to view or edit mail server settings.</CardDescription>
+              </div>
+            </div>
+          </CardHeader>
+          <CardContent>
+            <form onSubmit={handleSecondLogin} className="space-y-3.5">
+              <div>
+                <Label required>Super Admin Email</Label>
+                <Input
+                  type="email"
+                  value={reauthEmail}
+                  onChange={(e) => setReauthEmail(e.target.value)}
+                  placeholder="superadmin@saampark.com"
+                  required
+                />
+              </div>
+              <div>
+                <Label required>Password</Label>
+                <div className="relative">
+                  <Input
+                    type={showPwd ? "text" : "password"}
+                    value={reauthPassword}
+                    onChange={(e) => setReauthPassword(e.target.value)}
+                    placeholder="Re-enter password"
+                    className="pr-9"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPwd((v) => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
+                    tabIndex={-1}
+                  >
+                    {showPwd ? <EyeOff size={14} /> : <Eye size={14} />}
+                  </button>
+                </div>
+              </div>
+              <Button type="submit" className="w-full" isLoading={verifying}>
+                <ShieldCheck size={14} /> Verify 2nd Login &amp; Unlock SMTP
+              </Button>
+            </form>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-lg font-extrabold text-foreground tracking-tight">Group SMTP Configuration</h1>
-        <p className="text-xs text-muted-foreground">Passwords are encrypted with AES-256-GCM and never exposed back in API responses.</p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h1 className="text-lg font-extrabold text-foreground tracking-tight">Group SMTP Configuration</h1>
+          <p className="text-xs text-muted-foreground">Passwords are encrypted with AES-256-GCM and never exposed back in API responses.</p>
+        </div>
+        <Button variant="secondary" size="sm" onClick={lockSmtp}>
+          <Lock size={13} /> Lock SMTP
+        </Button>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">

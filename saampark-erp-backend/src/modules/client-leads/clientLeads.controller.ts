@@ -1,5 +1,6 @@
 import { asyncHandler } from "../../shared/asyncHandler";
 import { sendSuccess } from "../../shared/response";
+import { buildDateRangeFilter, parsePagination, pickOrderBy, sendPaginated } from "../../shared/pagination";
 import { AppError } from "../../shared/errors";
 import { evaluateClientPrivateLeadsAccess, assertExclusiveClientOwner } from "./clientLeads.service";
 
@@ -12,11 +13,31 @@ export const listAccessStatus = asyncHandler(async (req, res) => {
 });
 
 export const listAll = asyncHandler(async (req, res) => {
+  const p = parsePagination(req, { defaultLimit: 15, defaultSortBy: "createdAt" });
   const clientId = await assertExclusiveClientOwner(req);
-  return sendSuccess(res, await req.tenantDb.clientOwnLead.findMany({
-    where: { clientId, ...(req.query.stage ? { stage: String(req.query.stage) } : {}) },
-    orderBy: { createdAt: "desc" },
-  }));
+  const dateRange = buildDateRangeFilter(p);
+  const where = {
+    clientId,
+    ...(req.query.stage ? { stage: String(req.query.stage) } : {}),
+    ...(dateRange ? { createdAt: dateRange } : {}),
+    ...(p.search
+      ? {
+          OR: [
+            { leadName: { contains: p.search } },
+            { companyName: { contains: p.search } },
+            { phone: { contains: p.search } },
+            { email: { contains: p.search } },
+            { source: { contains: p.search } },
+          ],
+        }
+      : {}),
+  };
+  const orderBy = pickOrderBy(p, ["createdAt", "leadName", "stage", "followUpDate", "estimatedBudget"], { createdAt: "desc" });
+  const [rows, total] = await Promise.all([
+    req.tenantDb.clientOwnLead.findMany({ where, orderBy, skip: p.skip, take: p.take }),
+    req.tenantDb.clientOwnLead.count({ where }),
+  ]);
+  return sendPaginated(res, rows, total, p);
 });
 
 export const create = asyncHandler(async (req, res) => {

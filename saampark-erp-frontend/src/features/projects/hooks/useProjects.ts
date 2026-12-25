@@ -1,7 +1,8 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/common/utility/apiClient";
+import { normalizePaginationMeta, type PaginatedResult } from "@/common/constants/types";
 
 export interface ProjectMilestoneItem {
   id: string;
@@ -116,6 +117,7 @@ export interface ProjectRecord {
   complimentaryEngagements?: ComplimentaryEngagementItem[];
   tasks?: TaskRow[];
   expenses?: Array<{ id: string; expenseCode: string; title: string; amount: number | string; expenseDate: string; paymentMode: string; approvalStatus: string; category?: { name: string } | null }>;
+  addons?: Array<{ id: string; title: string; description: string | null; amount: number | string; gstRate: number | string; billingType: "GST" | "NON_GST"; status: "PENDING" | "INVOICED" | "PAID" | "CANCELLED"; invoiceId: string | null; createdAt: string; createdBy?: { id: string; fullName: string } | null; invoice?: { id: string; invoiceNo: string; status: string; grandTotal: number | string; amountPaid: number | string; balanceDue: number | string; billingType: string } | null }>;
   invoices?: Array<{
     id: string;
     invoiceNo: string;
@@ -159,10 +161,36 @@ export interface TaskRow {
   assignedTo?: { id?: string; fullName: string; email?: string; avatarUrl?: string | null } | null;
 }
 
+export interface ProjectsSummaryMeta {
+  totalAll: number;
+  activeCount: number;
+  completedCount: number;
+  overdueCount: number;
+  avgProgress: number;
+}
+
+export interface TasksSummaryMeta {
+  totalAll: number;
+  doneCount: number;
+  openCount: number;
+}
+
 export function useProjects(financialYear?: string) {
   return useQuery({
-    queryKey: ["erp-projects", financialYear],
-    queryFn: async () => (await apiClient.get<ProjectRecord[]>("/api/projects", { financialYear: financialYear && financialYear !== "ALL" ? financialYear : undefined })).data,
+    queryKey: ["erp-projects", "all", financialYear],
+    queryFn: async () => (await apiClient.get<ProjectRecord[]>("/api/projects", { all: "true", financialYear: financialYear && financialYear !== "ALL" ? financialYear : undefined })).data,
+  });
+}
+export function usePaginatedProjects(params: Record<string, unknown>) {
+  return useQuery({
+    queryKey: ["erp-projects", "paginated", params],
+    placeholderData: keepPreviousData,
+    queryFn: async (): Promise<PaginatedResult<ProjectRecord, ProjectsSummaryMeta>> => {
+      const res = await apiClient.get<ProjectRecord[]>("/api/projects", params);
+      const items = res.data ?? [];
+      const meta = normalizePaginationMeta(res.meta, items.length, Number(params.page || 1), Number(params.limit || 15));
+      return { items, meta: meta as PaginatedResult<ProjectRecord, ProjectsSummaryMeta>["meta"] };
+    },
   });
 }
 export function useProjectById(id: string | null) {
@@ -173,10 +201,33 @@ export function useProjectById(id: string | null) {
   });
 }
 export function useMyEarnings() {
-  return useQuery({ queryKey: ["erp-my-earnings"], queryFn: async () => (await apiClient.get<EarningRow[]>("/api/projects/my-earnings")).data });
+  return useQuery({ queryKey: ["erp-my-earnings", "all"], queryFn: async () => (await apiClient.get<EarningRow[]>("/api/projects/my-earnings", { all: "true" })).data });
+}
+export function usePaginatedMyEarnings(params: Record<string, unknown>) {
+  return useQuery({
+    queryKey: ["erp-my-earnings", "paginated", params],
+    placeholderData: keepPreviousData,
+    queryFn: async (): Promise<PaginatedResult<EarningRow>> => {
+      const res = await apiClient.get<EarningRow[]>("/api/projects/my-earnings", params);
+      const items = res.data ?? [];
+      return { items, meta: normalizePaginationMeta(res.meta, items.length, Number(params.page || 1), Number(params.limit || 15)) };
+    },
+  });
 }
 export function useTasks() {
-  return useQuery({ queryKey: ["erp-tasks"], queryFn: async () => (await apiClient.get<TaskRow[]>("/api/projects/tasks")).data });
+  return useQuery({ queryKey: ["erp-tasks", "all"], queryFn: async () => (await apiClient.get<TaskRow[]>("/api/projects/tasks", { all: "true" })).data });
+}
+export function usePaginatedTasks(params: Record<string, unknown>) {
+  return useQuery({
+    queryKey: ["erp-tasks", "paginated", params],
+    placeholderData: keepPreviousData,
+    queryFn: async (): Promise<PaginatedResult<TaskRow, TasksSummaryMeta>> => {
+      const res = await apiClient.get<TaskRow[]>("/api/projects/tasks", params);
+      const items = res.data ?? [];
+      const meta = normalizePaginationMeta(res.meta, items.length, Number(params.page || 1), Number(params.limit || 15));
+      return { items, meta: meta as PaginatedResult<TaskRow, TasksSummaryMeta>["meta"] };
+    },
+  });
 }
 
 export function useCreateProject() {
@@ -353,5 +404,29 @@ export function useUpdateTaskStatus() {
       qc.invalidateQueries({ queryKey: ["erp-tasks"] });
       qc.invalidateQueries({ queryKey: ["erp-project-detail"] });
     },
+  });
+}
+
+export function useCreateProjectAddon() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ projectId, body }: { projectId: string; body: { title: string; description?: string; amount: number; gstRate: number; billingType: "GST" | "NON_GST" } }) =>
+      (await apiClient.post(`/api/projects/${projectId}/addons`, body)).data,
+    onSuccess: (_d, vars) => { qc.invalidateQueries({ queryKey: ["erp-project-detail", vars.projectId] }); },
+  });
+}
+export function useDeleteProjectAddon() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (addonId: string) => apiClient.delete(`/api/projects/addons/${addonId}`),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["erp-project-detail"] }); },
+  });
+}
+export function useGenerateProjectAddonInvoice() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ addonId, body }: { addonId: string; body?: { billingType?: "GST" | "NON_GST"; dueDate?: string; showDueDate?: boolean; sendImmediately?: boolean } }) =>
+      (await apiClient.post<{ invoice: { id: string; invoiceNo: string; grandTotal: number | string } }>(`/api/projects/addons/${addonId}/invoice`, body ?? {})).data,
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["erp-project-detail"] }); qc.invalidateQueries({ queryKey: ["erp-invoices"] }); },
   });
 }

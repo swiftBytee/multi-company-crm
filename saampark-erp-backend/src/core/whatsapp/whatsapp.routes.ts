@@ -13,7 +13,15 @@ router.get("/webhook", whatsappController.listWebhook);
 // Meta Inbound Webhook Receiver (Public)
 router.post("/webhook", whatsappController.createWebhook);
 
+// Internal User Creation Sync & Credential Dispatch (Group Backend -> Tenant CRM)
+router.post("/internal/user-created", whatsappController.internalUserCreatedSync);
+router.post("/internal/send-otp", whatsappController.internalSendOtp);
+
 router.use(requireAuth);
+
+router.post("/sso", requirePermission("WHATSAPP", "canView"), whatsappController.issueWhatsappPanelSso);
+router.get("/unread-count", requirePermission("WHATSAPP", "canView"), whatsappController.getWhatsappPanelUnreadCount);
+router.post("/sync-contacts", requireAdminOrSuperAdmin, whatsappController.syncAllCrmContacts);
 
 router.get("/configs", requireAdminOrSuperAdmin, whatsappController.listConfigs);
 

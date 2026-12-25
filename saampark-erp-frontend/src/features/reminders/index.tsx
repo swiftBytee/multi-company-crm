@@ -7,6 +7,8 @@ import { Bell, CheckCircle2, Clock, History, Mail, Plus, Send } from "lucide-rea
 import { toast } from "sonner";
 import { apiClient } from "@/common/utility/apiClient";
 import { DataTable } from "@/common/components/DataTable";
+import { useServerTableState } from "@/common/hooks/useServerTableState";
+import { usePaginatedApi } from "@/common/hooks/usePaginatedApi";
 import { KpiCard } from "@/common/components/KpiCard";
 import { RowActions } from "@/common/components/RowActions";
 import { AppPopup } from "@/common/components/AppPopup";
@@ -43,10 +45,12 @@ interface DispatchLogRow {
 
 export function RemindersIndex() {
   const qc = useQueryClient();
-  const { data = [], isLoading } = useQuery({
-    queryKey: ["erp-reminders"],
-    queryFn: async () => (await apiClient.get<ReminderRow[]>("/api/reminders")).data,
-  });
+  const tbl = useServerTableState({ defaultLimit: 15, defaultSortBy: "targetDate", defaultSortOrder: "asc" });
+  const { data: remRes, isLoading, isFetching } = usePaginatedApi<ReminderRow, { totalAll: number; activeCount: number; totalSent: number; failedTotal: number }>(
+    ["erp-reminders"], "/api/reminders", tbl.queryParams
+  );
+  const data = remRes?.items ?? [];
+  const remSummary = remRes?.meta.summary;
 
   const [createOpen, setCreateOpen] = useState(false);
   const [title, setTitle] = useState("");
@@ -163,12 +167,12 @@ export function RemindersIndex() {
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-        <KpiCard icon={Bell} colorClass="bg-gradient-to-br from-blue-500 to-indigo-600" value={activeCount} label="Active Trackers" badgeText={`${data.length} Total`} badgeTone="blue" />
-        <KpiCard icon={Mail} colorClass="bg-gradient-to-br from-emerald-500 to-teal-600" value={totalSent} label="Total Dispatches Sent" badgeText="Email / WhatsApp" badgeTone="emerald" />
-        <KpiCard icon={Clock} colorClass={failedTotal > 0 ? "bg-gradient-to-br from-rose-500 to-pink-600" : "bg-gradient-to-br from-amber-500 to-orange-600"} value={failedTotal} label="Failed Dispatches" badgeText={failedTotal > 0 ? "Check SMTP" : "Healthy"} badgeTone={failedTotal > 0 ? "rose" : "emerald"} />
+        <KpiCard icon={Bell} colorClass="bg-gradient-to-br from-blue-500 to-indigo-600" value={remSummary?.activeCount ?? activeCount} label="Active Trackers" badgeText={`${remSummary?.totalAll ?? remRes?.meta.total ?? data.length} Total`} badgeTone="blue" />
+        <KpiCard icon={Mail} colorClass="bg-gradient-to-br from-emerald-500 to-teal-600" value={remSummary?.totalSent ?? totalSent} label="Total Dispatches Sent" badgeText="Email / WhatsApp" badgeTone="emerald" />
+        <KpiCard icon={Clock} colorClass={(remSummary?.failedTotal ?? failedTotal) > 0 ? "bg-gradient-to-br from-rose-500 to-pink-600" : "bg-gradient-to-br from-amber-500 to-orange-600"} value={remSummary?.failedTotal ?? failedTotal} label="Failed Dispatches" badgeText={(remSummary?.failedTotal ?? failedTotal) > 0 ? "Check SMTP" : "Healthy"} badgeTone={(remSummary?.failedTotal ?? failedTotal) > 0 ? "rose" : "emerald"} />
       </div>
 
-      <DataTable columns={columns} data={data} isLoading={isLoading} searchPlaceholder="Search reminders..." />
+      <DataTable columns={columns} data={data} isLoading={isLoading} serverPagination={tbl.bindServerPagination(remRes?.meta, isFetching)} searchPlaceholder="Search reminders..." />
 
       <AppPopup visible={createOpen} onClose={() => setCreateOpen(false)} title="Create Custom Reminder" size="md" footer={<><Button onClick={() => createMut.mutate()} isLoading={createMut.isPending} disabled={!title}>Save Reminder</Button><Button variant="secondary" onClick={() => setCreateOpen(false)}>Cancel</Button></>}>
         <div className="space-y-3">

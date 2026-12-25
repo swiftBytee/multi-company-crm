@@ -14,7 +14,8 @@ import { Badge } from "@/common/components/ui/badge";
 import { Button } from "@/common/components/ui/button";
 import { useConfirm } from "@/common/hooks/useConfirm";
 import { useModulePermission, useTenantStore } from "@/store/useTenantStore";
-import { useDeleteQuotation, useQuotations, useSendQuotationEmail } from "./hooks/useQuotations";
+import { useServerTableState } from "@/common/hooks/useServerTableState";
+import { useDeleteQuotation, usePaginatedQuotations, useSendQuotationEmail } from "./hooks/useQuotations";
 import type { QuotationRecord } from "./schemas/quotation.schema";
 import { QuotationForm } from "./components/QuotationForm";
 import { QuotationPreviewModal } from "./components/QuotationPreviewModal";
@@ -26,7 +27,13 @@ export function QuotationsIndex() {
   const params = useSearchParams();
   const [docType, setDocType] = useState("");
   const activeFinancialYear = useTenantStore((s) => s.activeFinancialYear);
-  const { data = [], isLoading } = useQuotations(docType, activeFinancialYear);
+  const tbl = useServerTableState({ defaultLimit: 15, defaultSortBy: "createdAt" });
+  const { data: res, isLoading, isFetching } = usePaginatedQuotations({
+    ...tbl.queryParams,
+    docType: docType || undefined,
+    financialYear: activeFinancialYear && activeFinancialYear !== "ALL" ? activeFinancialYear : undefined,
+  });
+  const data = res?.items ?? [];
   const sendMut = useSendQuotationEmail();
   const deleteMut = useDeleteQuotation();
 
@@ -145,8 +152,8 @@ export function QuotationsIndex() {
         )}
       </div>
 
-      <Tabs activeTab={docType} onChange={setDocType} tabs={[{ id: "", label: "All" }, { id: "QUOTATION", label: "Quotations" }, { id: "ESTIMATE", label: "Estimates" }]} />
-      <DataTable columns={columns} data={data} isLoading={isLoading} searchPlaceholder="Search quotation no, client, lead..." />
+      <Tabs activeTab={docType} onChange={(v) => { setDocType(v); tbl.setPage(1); }} tabs={[{ id: "", label: "All" }, { id: "QUOTATION", label: "Quotations" }, { id: "ESTIMATE", label: "Estimates" }]} />
+      <DataTable columns={columns} data={data} isLoading={isLoading} serverPagination={tbl.bindServerPagination(res?.meta, isFetching)} searchPlaceholder="Search quotation no, client, lead..." />
 
       <QuotationForm visible={formOpen} editId={editId} fromInvoiceId={fromInvoiceId} onClose={() => { setFormOpen(false); setEditId(null); setFromInvoiceId(null); }} />
       <QuotationPreviewModal id={previewId} onClose={() => setPreviewId(null)} />

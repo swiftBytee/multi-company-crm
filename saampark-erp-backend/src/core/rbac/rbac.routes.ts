@@ -1,15 +1,17 @@
 import { Router } from "express";
 import { z } from "zod";
 import { requireAuth, requireAdminOrSuperAdmin } from "../../shared/middleware/auth";
+import { requirePermission } from "../../shared/middleware/rbac";
+import { createUploader } from "../../shared/middleware/upload";
 import { validateBody } from "../../shared/middleware/validate";
 import * as rbacController from "./rbac.controller";
 
 const router = Router();
+const kycUploader = createUploader("hr-docs");
 
 router.use(requireAuth);
 
-// Live active roles for this company (GLOBAL + COMPANY_SPECIFIC) from Group Control Plane
-router.get("/roles", requireAdminOrSuperAdmin, rbacController.listRoles);
+router.get("/roles", requirePermission("USERS", "canView"), rbacController.listRoles);
 
 router.get("/modules", rbacController.listModules);
 
@@ -33,6 +35,9 @@ router.put("/permissions/:masterRoleId", requireAdminOrSuperAdmin, validateBody(
 })), rbacController.upsertPermissions);
 
 router.get("/users", rbacController.listUsers);
+router.post("/users/sync", requireAdminOrSuperAdmin, rbacController.syncUsersFromGroup);
+router.post("/users", requirePermission("USERS", "canCreate"), kycUploader.fields([{ name: "panDoc", maxCount: 1 }, { name: "aadhaarDoc", maxCount: 1 }, { name: "bankProofDoc", maxCount: 1 }, { name: "photoDoc", maxCount: 1 }]), rbacController.createUserWithKyc);
+router.post("/users/:userId/resubmit", requirePermission("USERS", "canCreate"), kycUploader.fields([{ name: "panDoc", maxCount: 1 }, { name: "aadhaarDoc", maxCount: 1 }, { name: "bankProofDoc", maxCount: 1 }, { name: "photoDoc", maxCount: 1 }]), rbacController.resubmitUserWithKyc);
 
 router.get("/users/:userId/branch-access", requireAdminOrSuperAdmin, rbacController.getUsersBranchAccess);
 

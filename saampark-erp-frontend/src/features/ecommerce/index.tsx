@@ -21,6 +21,9 @@ import {
 import { toast } from "sonner";
 import { apiClient, resolveUploadUrl } from "@/common/utility/apiClient";
 import { DataTable } from "@/common/components/DataTable";
+import { PaginationBar } from "@/common/components/PaginationBar";
+import { useServerTableState } from "@/common/hooks/useServerTableState";
+import { usePaginatedApi } from "@/common/hooks/usePaginatedApi";
 import { KpiCard } from "@/common/components/KpiCard";
 import { RowActions } from "@/common/components/RowActions";
 import { StatusBadge } from "@/common/components/StatusBadge";
@@ -77,21 +80,15 @@ export function EcommerceHubIndex() {
     queryFn: async () => (await apiClient.get<EcommerceSummaryData>("/api/ecommerce/summary")).data,
   });
 
-  const { data: orders = [], isLoading: loadingOrders, refetch: refetchOrders } = useQuery({
-    queryKey: ["erp-ecommerce-orders", activeBranchId],
-    queryFn: async () => (await apiClient.get<PublicOrderRow[]>("/api/ecommerce/orders")).data,
-  });
-
-  const { data: catalog = [] } = useQuery({
-    queryKey: ["erp-ecommerce-catalog"],
-    queryFn: async () => (await apiClient.get<StorefrontServiceRow[]>("/api/ecommerce/catalog")).data,
-  });
-
-  const { data: enquiries = [], isLoading: loadingEnquiries } = useQuery({
-    queryKey: ["erp-ecommerce-enquiries", activeBranchId],
-    enabled: tab === "enquiries",
-    queryFn: async () => (await apiClient.get<WebsiteEnquiryRow[]>("/api/ecommerce/enquiries")).data,
-  });
+  const ordersTbl = useServerTableState({ defaultLimit: 15, defaultSortBy: "createdAt" });
+  const catalogTbl = useServerTableState({ defaultLimit: 12 });
+  const enqTbl = useServerTableState({ defaultLimit: 15, defaultSortBy: "createdAt" });
+  const { data: ordersRes, isLoading: loadingOrders, isFetching: fetchingOrders, refetch: refetchOrders } = usePaginatedApi<PublicOrderRow>(["erp-ecommerce-orders", activeBranchId], "/api/ecommerce/orders", ordersTbl.queryParams);
+  const { data: catalogRes, isFetching: fetchingCatalog } = usePaginatedApi<StorefrontServiceRow>(["erp-ecommerce-catalog"], "/api/ecommerce/catalog", catalogTbl.queryParams);
+  const { data: enqRes, isLoading: loadingEnquiries, isFetching: fetchingEnq } = usePaginatedApi<WebsiteEnquiryRow>(["erp-ecommerce-enquiries", activeBranchId], "/api/ecommerce/enquiries", enqTbl.queryParams, { enabled: tab === "enquiries" });
+  const orders = ordersRes?.items ?? [];
+  const catalog = catalogRes?.items ?? [];
+  const enquiries = enqRes?.items ?? [];
 
   const cancelMut = useMutation({
     mutationFn: async (id: string) => apiClient.post(`/api/ecommerce/orders/${id}/cancel`),
@@ -277,7 +274,7 @@ export function EcommerceHubIndex() {
 
   const testPublicOverview = async () => {
     try {
-      const base = (process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:5002").replace(/\/+$/, "");
+      const base = (process.env.NEXT_PUBLIC_ERP_API_URL || process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:5002").replace(/\/+$/, "");
       const res = await fetch(`${base}/api/v1/public/overview`);
       const json = await res.json();
       setApiPreview(JSON.stringify(json, null, 2));
@@ -347,9 +344,9 @@ export function EcommerceHubIndex() {
         activeTab={tab}
         onChange={setTab}
         tabs={[
-          { id: "orders", label: `Orders & Verification (${orders.length})` },
-          { id: "catalog", label: `Storefront Catalog & Routing (${catalog.length})` },
-          { id: "enquiries", label: `Website Enquiries (${summary?.websiteEnquiries ?? 0})` },
+          { id: "orders", label: `Orders & Verification (${ordersRes?.meta.total ?? orders.length})` },
+          { id: "catalog", label: `Storefront Catalog & Routing (${catalogRes?.meta.total ?? catalog.length})` },
+          { id: "enquiries", label: `Website Enquiries (${enqRes?.meta.total ?? summary?.websiteEnquiries ?? 0})` },
           { id: "api", label: "Public APIs & Gateway" },
         ]}
       />
@@ -359,6 +356,7 @@ export function EcommerceHubIndex() {
           columns={orderColumns}
           data={orders}
           isLoading={loadingOrders}
+          serverPagination={ordersTbl.bindServerPagination(ordersRes?.meta, fetchingOrders)}
           onRefresh={() => void refetchOrders()}
           dateFieldKey="createdAt"
           exportFilename="ecommerce-orders.csv"
@@ -374,7 +372,6 @@ export function EcommerceHubIndex() {
                 { value: "REJECTED", label: "Rejected" },
                 { value: "CANCELLED", label: "Cancelled" },
               ],
-              predicate: (r, val) => r.status === val,
             },
           ]}
           searchPlaceholder="Search order no (ORD-...), UTR, phone, buyer, service..."
@@ -382,7 +379,10 @@ export function EcommerceHubIndex() {
       )}
 
       {tab === "catalog" && (
-        <StorefrontCatalogTab services={catalog} canEdit={perm.canEdit} />
+        <div className="space-y-3">
+          <StorefrontCatalogTab services={catalog} canEdit={perm.canEdit} />
+          <PaginationBar page={catalogTbl.page} limit={catalogTbl.limit} total={catalogRes?.meta.total ?? catalog.length} totalPages={catalogRes?.meta.totalPages} isFetching={fetchingCatalog} onPageChange={catalogTbl.setPage} onLimitChange={catalogTbl.setLimit} pageSizeOptions={[6, 12, 24, 50]} />
+        </div>
       )}
 
       {tab === "enquiries" && (
@@ -390,6 +390,7 @@ export function EcommerceHubIndex() {
           columns={enquiryColumns}
           data={enquiries}
           isLoading={loadingEnquiries}
+          serverPagination={enqTbl.bindServerPagination(enqRes?.meta, fetchingEnq)}
           dateFieldKey="createdAt"
           exportFilename="website-enquiries.csv"
           searchPlaceholder="Search lead code, name, phone, email..."
@@ -441,7 +442,7 @@ export function EcommerceHubIndex() {
                         variant="ghost"
                         className="h-7 px-2"
                         onClick={() => {
-                          const base = (process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:5002").replace(/\/+$/, "");
+                          const base = (process.env.NEXT_PUBLIC_ERP_API_URL || process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:5002").replace(/\/+$/, "");
                           void navigator.clipboard.writeText(`${base}${ep.path}`);
                           toast.success("Endpoint URL copied");
                         }}

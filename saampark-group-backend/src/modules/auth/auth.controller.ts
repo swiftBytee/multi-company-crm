@@ -58,7 +58,33 @@ export const ssoExchange = asyncHandler(async (req: Request, res: Response) => {
   return sendSuccess(res, data, "SSO code exchanged");
 });
 
+export const companyLoginInternal = asyncHandler(async (req: Request, res: Response) => {
+  const data = await authService.companyLoginInternal(req.body.email, req.body.password, req.body.domain, req.ip);
+  return sendSuccess(res, data, "Direct company login verified");
+});
+
 export const changePassword = asyncHandler(async (req: Request, res: Response) => {
   const data = await authService.changePassword(req.groupUser!.sub, req.body.currentPassword, req.body.newPassword);
   return sendSuccess(res, data, "Password updated");
+});
+
+export const reauthSuperAdmin = asyncHandler(async (req: Request, res: Response) => {
+  const data = await authService.verifySecondLogin(req.body.email, req.body.password, req.groupUser!.sub, req.ip);
+  return sendSuccess(res, data, "Second login verified");
+});
+
+export const issueGroupHandoffInternal = asyncHandler(async (req: Request, res: Response) => {
+  const data = await authService.issueGroupHandoffToken(req.body.masterUserId);
+  return sendSuccess(res, data, "Group handoff token issued");
+});
+
+export const handoffExchange = asyncHandler(async (req: Request, res: Response) => {
+  const result = await authService.exchangeGroupHandoffToken(req.body.token, req.ip);
+  res.cookie("saampark_group_token", result.token, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: env.NODE_ENV === "production",
+    maxAge: 12 * 60 * 60 * 1000,
+  });
+  return sendSuccess(res, result, "Group session restored");
 });

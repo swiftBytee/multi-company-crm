@@ -1,7 +1,8 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/common/utility/apiClient";
+import { normalizePaginationMeta, type PaginatedResult } from "@/common/constants/types";
 import type {
   BranchFormValues,
   BranchRecord,
@@ -14,16 +15,40 @@ export const SUB_BRANCHES_KEY = ["erp-sub-branches"] as const;
 
 export function useBranches() {
   return useQuery({
-    queryKey: BRANCHES_KEY,
-    queryFn: async () => (await apiClient.get<BranchRecord[]>("/api/org/branches")).data,
+    queryKey: [...BRANCHES_KEY, "all"],
+    queryFn: async () => (await apiClient.get<BranchRecord[]>("/api/org/branches", { all: "true" })).data,
+  });
+}
+
+export function usePaginatedBranches(params: Record<string, unknown>) {
+  return useQuery({
+    queryKey: [...BRANCHES_KEY, "paginated", params],
+    placeholderData: keepPreviousData,
+    queryFn: async (): Promise<PaginatedResult<BranchRecord>> => {
+      const res = await apiClient.get<BranchRecord[]>("/api/org/branches", params);
+      const items = res.data ?? [];
+      return { items, meta: normalizePaginationMeta(res.meta, items.length, Number(params.page || 1), Number(params.limit || 15)) };
+    },
   });
 }
 
 export function useSubBranches(branchId?: string) {
   return useQuery({
-    queryKey: [...SUB_BRANCHES_KEY, branchId ?? "ALL"],
+    queryKey: [...SUB_BRANCHES_KEY, "all", branchId ?? "ALL"],
     queryFn: async () =>
-      (await apiClient.get<SubBranchRecord[]>("/api/org/sub-branches", { branchId: branchId || undefined })).data,
+      (await apiClient.get<SubBranchRecord[]>("/api/org/sub-branches", { all: "true", branchId: branchId || undefined })).data,
+  });
+}
+
+export function usePaginatedSubBranches(params: Record<string, unknown>) {
+  return useQuery({
+    queryKey: [...SUB_BRANCHES_KEY, "paginated", params],
+    placeholderData: keepPreviousData,
+    queryFn: async (): Promise<PaginatedResult<SubBranchRecord>> => {
+      const res = await apiClient.get<SubBranchRecord[]>("/api/org/sub-branches", params);
+      const items = res.data ?? [];
+      return { items, meta: normalizePaginationMeta(res.meta, items.length, Number(params.page || 1), Number(params.limit || 15)) };
+    },
   });
 }
 

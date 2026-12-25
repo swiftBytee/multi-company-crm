@@ -1,7 +1,8 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/common/utility/apiClient";
+import { normalizePaginationMeta, type PaginatedResult } from "@/common/constants/types";
 
 export interface ServiceCat { id: string; name: string; slug: string; sortOrder: number; _count?: { services: number } }
 export interface DeliverableTask { id: string; code: string; name: string; defaultUnitLabel: string; requiresProofUrl: boolean; defaultEstimatedMinutes: number | null; categoryId: string | null }
@@ -17,13 +18,46 @@ export interface ServiceItem {
 }
 
 export function useServiceCategories() {
-  return useQuery({ queryKey: ["srv-cats"], queryFn: async () => (await apiClient.get<ServiceCat[]>("/api/services/categories")).data });
+  return useQuery({ queryKey: ["srv-cats", "all"], queryFn: async () => (await apiClient.get<ServiceCat[]>("/api/services/categories", { all: "true" })).data });
+}
+export function usePaginatedServiceCategories(params: Record<string, unknown>) {
+  return useQuery({
+    queryKey: ["srv-cats", "paginated", params],
+    placeholderData: keepPreviousData,
+    queryFn: async (): Promise<PaginatedResult<ServiceCat>> => {
+      const res = await apiClient.get<ServiceCat[]>("/api/services/categories", params);
+      const items = res.data ?? [];
+      return { items, meta: normalizePaginationMeta(res.meta, items.length, Number(params.page || 1), Number(params.limit || 15)) };
+    },
+  });
 }
 export function useDeliverableTasks() {
-  return useQuery({ queryKey: ["srv-tasks"], queryFn: async () => (await apiClient.get<DeliverableTask[]>("/api/services/deliverable-tasks")).data });
+  return useQuery({ queryKey: ["srv-tasks", "all"], queryFn: async () => (await apiClient.get<DeliverableTask[]>("/api/services/deliverable-tasks", { all: "true" })).data });
+}
+export function usePaginatedDeliverableTasks(params: Record<string, unknown>) {
+  return useQuery({
+    queryKey: ["srv-tasks", "paginated", params],
+    placeholderData: keepPreviousData,
+    queryFn: async (): Promise<PaginatedResult<DeliverableTask>> => {
+      const res = await apiClient.get<DeliverableTask[]>("/api/services/deliverable-tasks", params);
+      const items = res.data ?? [];
+      return { items, meta: normalizePaginationMeta(res.meta, items.length, Number(params.page || 1), Number(params.limit || 15)) };
+    },
+  });
 }
 export function useServicesList() {
-  return useQuery({ queryKey: ["erp-services"], queryFn: async () => (await apiClient.get<ServiceItem[]>("/api/services")).data });
+  return useQuery({ queryKey: ["erp-services", "all"], queryFn: async () => (await apiClient.get<ServiceItem[]>("/api/services", { all: "true" })).data });
+}
+export function usePaginatedServicesList(params: Record<string, unknown>) {
+  return useQuery({
+    queryKey: ["erp-services", "paginated", params],
+    placeholderData: keepPreviousData,
+    queryFn: async (): Promise<PaginatedResult<ServiceItem>> => {
+      const res = await apiClient.get<ServiceItem[]>("/api/services", params);
+      const items = res.data ?? [];
+      return { items, meta: normalizePaginationMeta(res.meta, items.length, Number(params.page || 1), Number(params.limit || 15)) };
+    },
+  });
 }
 
 export function useCreateServiceCategory() {

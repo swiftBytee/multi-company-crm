@@ -7,6 +7,8 @@ import { Lock, Plus, ShieldCheck, Target } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient } from "@/common/utility/apiClient";
 import { DataTable } from "@/common/components/DataTable";
+import { useServerTableState } from "@/common/hooks/useServerTableState";
+import { usePaginatedApi } from "@/common/hooks/usePaginatedApi";
 import { RowActions } from "@/common/components/RowActions";
 import { AppPopup } from "@/common/components/AppPopup";
 import { StatusBadge } from "@/common/components/StatusBadge";
@@ -34,11 +36,9 @@ export function ClientPrivateLeadsIndex() {
     queryFn: async () => (await apiClient.get<{ isClientPortal: boolean; eligible: boolean; minDmMonths: number; maxDmMonthsPurchased: number }>("/api/client-leads/access-status")).data,
   });
 
-  const { data: leads = [], isLoading } = useQuery({
-    queryKey: ["client-private-leads"],
-    enabled: Boolean(access?.eligible),
-    queryFn: async () => (await apiClient.get<ClientOwnLeadRow[]>("/api/client-leads")).data,
-  });
+  const tbl = useServerTableState({ defaultLimit: 15, defaultSortBy: "createdAt" });
+  const { data: leadsRes, isLoading, isFetching } = usePaginatedApi<ClientOwnLeadRow>(["client-private-leads"], "/api/client-leads", tbl.queryParams, { enabled: Boolean(access?.eligible) });
+  const leads = leadsRes?.items ?? [];
 
   const [open, setOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
@@ -142,7 +142,7 @@ export function ClientPrivateLeadsIndex() {
         <Button size="sm" onClick={openNew}><Plus size={14} /> Add Private Lead</Button>
       </div>
 
-      <DataTable columns={columns} data={leads} isLoading={isLoading} exportFilename="my-private-leads.csv" quickFilters={[{ id: "stage", label: "Stages", options: STAGES.map((s) => ({ value: s, label: s })), predicate: (r, val) => r.stage === val }]} searchPlaceholder="Search lead name, phone, company..." />
+      <DataTable columns={columns} data={leads} isLoading={isLoading} serverPagination={tbl.bindServerPagination(leadsRes?.meta, isFetching)} exportFilename="my-private-leads.csv" quickFilters={[{ id: "stage", label: "Stages", options: STAGES.map((s) => ({ value: s, label: s })) }]} searchPlaceholder="Search lead name, phone, company..." />
 
       <AppPopup visible={open} onClose={() => setOpen(false)} title={editId ? "Edit Private Lead" : "Add Private Lead"} size="md" footer={<><Button size="sm" onClick={() => saveMut.mutate()} isLoading={saveMut.isPending} disabled={!leadName || phone.length < 6}>Save Lead</Button><Button size="sm" variant="secondary" onClick={() => setOpen(false)}>Cancel</Button></>}>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

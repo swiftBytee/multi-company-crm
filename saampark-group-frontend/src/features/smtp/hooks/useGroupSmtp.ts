@@ -4,9 +4,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/common/utility/apiClient";
 import type { GroupSmtpRecord, GroupSmtpValues } from "../schemas/smtp.schema";
 
-export function useGroupSmtpList() {
+export function useGroupSmtpList(enabled = true) {
   return useQuery({
     queryKey: ["group-smtp"],
+    enabled,
     queryFn: async () => (await apiClient.get<GroupSmtpRecord[]>("/api/smtp")).data,
   });
 }

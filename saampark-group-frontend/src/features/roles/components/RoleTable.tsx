@@ -13,14 +13,10 @@ import type { RoleRecord } from "../schemas/role.schema";
 export function RoleTable({
   data,
   isLoading,
-  onEdit,
-  onDelete,
   toolbarRight,
 }: {
   data: RoleRecord[];
   isLoading: boolean;
-  onEdit: (r: RoleRecord) => void;
-  onDelete: (r: RoleRecord) => void;
   toolbarRight?: React.ReactNode;
 }) {
   const columns = React.useMemo<ColumnDef<RoleRecord>[]>(
@@ -73,9 +69,6 @@ export function RoleTable({
         enableSorting: false,
         cell: ({ row }) => (
           <RowActions
-            onEdit={() => onEdit(row.original)}
-            onDelete={() => onDelete(row.original)}
-            disableDelete={row.original.isSystem}
             extraActions={[
               {
                 label: "Copy ID",
@@ -91,7 +84,7 @@ export function RoleTable({
         ),
       },
     ],
-    [onEdit, onDelete]
+    []
   );
 
   return (

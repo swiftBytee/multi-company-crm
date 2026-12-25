@@ -1,6 +1,7 @@
 import { BillingCycleUnit, BillingTaxType, EmailPurpose, LeadStatus, QuotationStatus, SalesDocType, VerifiableDocType } from "@prisma/client";
 import { asyncHandler } from "../../shared/asyncHandler";
 import { sendSuccess } from "../../shared/response";
+import { buildDateRangeFilter, mergeDateRanges, parsePagination, pickOrderBy, sendPaginated } from "../../shared/pagination";
 import { AppError } from "../../shared/errors";
 import { applyHeaderDiscount, nextDocumentNumber, round2 } from "../../shared/finance";
 import { getFinancialYear, parseFinancialYearRange } from "../../shared/date";
@@ -70,26 +71,45 @@ export const respondPublicQuotations = asyncHandler(async (req, res) => {
 });
 
 export const listQuotations = asyncHandler(async (req, res) => {
+  const p = parsePagination(req, { defaultLimit: 15, defaultSortBy: "createdAt" });
   const branchWhere = req.user!.linkedClientId ? {} : await buildBranchScopeWhere(req);
+  const fyRange = parseFinancialYearRange(req.query.financialYear ? String(req.query.financialYear) : null);
+  const dateRange = mergeDateRanges(fyRange, buildDateRangeFilter(p));
   const where = {
     deletedAt: null,
     ...(req.user!.linkedClientId ? { clientId: req.user!.linkedClientId } : {}),
     ...branchWhere,
     ...(req.query.docType ? { docType: String(req.query.docType) as SalesDocType } : {}),
     ...(req.query.status ? { status: String(req.query.status) as QuotationStatus } : {}),
-    ...(parseFinancialYearRange(req.query.financialYear ? String(req.query.financialYear) : null) ? { createdAt: parseFinancialYearRange(String(req.query.financialYear))! } : {}),
+    ...(dateRange ? { createdAt: dateRange } : {}),
+    ...(p.search
+      ? {
+          OR: [
+            { quotationNo: { contains: p.search } },
+            { client: { companyName: { contains: p.search } } },
+            { lead: { businessName: { contains: p.search } } },
+          ],
+        }
+      : {}),
   };
-  return sendSuccess(res, await req.tenantDb.quotation.findMany({
-    where,
-    include: {
-      items: { include: { service: { select: { name: true } }, plan: { select: { name: true } } } },
-      client: { select: { id: true, companyName: true, email: true } },
-      lead: { select: { id: true, businessName: true, email: true } },
-      invoices: { select: { id: true, invoiceNo: true, status: true } },
-      comments: { orderBy: { createdAt: "desc" } },
-    },
-    orderBy: { createdAt: "desc" },
-  }));
+  const orderBy = pickOrderBy(p, ["createdAt", "quotationNo", "validUntil", "grandTotal", "status"], { createdAt: "desc" });
+  const [rows, total] = await Promise.all([
+    req.tenantDb.quotation.findMany({
+      where,
+      include: {
+        items: { include: { service: { select: { name: true } }, plan: { select: { name: true } } } },
+        client: { select: { id: true, companyName: true, email: true } },
+        lead: { select: { id: true, businessName: true, email: true } },
+        invoices: { select: { id: true, invoiceNo: true, status: true } },
+        comments: { orderBy: { createdAt: "desc" } },
+      },
+      orderBy,
+      skip: p.skip,
+      take: p.take,
+    }),
+    req.tenantDb.quotation.count({ where }),
+  ]);
+  return sendPaginated(res, rows, total, p);
 });
 
 export const getQuotationsById = asyncHandler(async (req, res) => {

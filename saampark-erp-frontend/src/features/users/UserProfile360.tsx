@@ -4,6 +4,8 @@ import { useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { formatDateDMY, formatDateTimeDMY } from "@/common/utility/dateFormat";
+import { UserAvatar } from "@/common/components/UserAvatar";
 import {
   ArrowLeft,
   Briefcase,
@@ -176,6 +178,22 @@ export function UserProfile360({ userId }: { userId: string }) {
     currentAddress: "", permanentAddress: "",
   });
 
+  const { data: profileReqRes } = useQuery({
+    queryKey: ["user-profile-requests", userId],
+    queryFn: async () => (await apiClient.get<Array<{ id: string; requestType: string; documentTitle?: string | null; documentUrl?: string | null; proposedChangesJson?: Record<string, unknown> | null; reason?: string | null; status: string; reviewerRemarks?: string | null; reviewedBy?: { fullName: string } | null; createdAt: string }>>("/api/profiles/requests", { userId, all: "true" })).data,
+  });
+  const profileRequests = profileReqRes ?? [];
+  const updateProfileStatusMut = useMutation({
+    mutationFn: async (profileStatus: string) => apiClient.patch(`/api/profiles/users/${userId}/status`, { profileStatus }),
+    onSuccess: (res) => { qc.invalidateQueries({ queryKey: ["user-360", userId] }); qc.invalidateQueries({ queryKey: ["user-profile-requests", userId] }); qc.invalidateQueries({ queryKey: ["profiles-users-directory"] }); toast.success(res.message || "Profile status updated"); },
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Failed to update status"),
+  });
+  const reviewProfileReqMut = useMutation({
+    mutationFn: async ({ requestId, decision, reviewerRemarks }: { requestId: string; decision: "APPROVED" | "REJECTED"; reviewerRemarks?: string }) => apiClient.post(`/api/profiles/requests/${requestId}/review`, { decision, reviewerRemarks }),
+    onSuccess: (res) => { qc.invalidateQueries({ queryKey: ["user-360", userId] }); qc.invalidateQueries({ queryKey: ["user-profile-requests", userId] }); toast.success(res.message || "Profile request reviewed"); },
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Review failed"),
+  });
+
   const { data, isLoading, error } = useQuery({
     queryKey: ["user-360", userId],
     queryFn: async () => (await apiClient.get<UserProfileData>(`/api/profiles/users/${userId}`)).data,
@@ -264,13 +282,7 @@ export function UserProfile360({ userId }: { userId: string }) {
       <div className="rounded-sm bg-gradient-to-r from-[#0A1128] via-[#172a5e] to-[#1d4ed8] text-white p-5 shadow-lg border border-blue-900/50 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex items-start gap-4 min-w-0">
-            {data.user.avatarUrl ? (
-              <img src={resolveUploadUrl(data.user.avatarUrl)} alt={data.user.fullName} className="w-16 h-16 rounded-sm object-cover border-2 border-white/25 shrink-0" />
-            ) : (
-              <div className="w-16 h-16 rounded-sm bg-white/15 border border-white/25 flex items-center justify-center text-2xl font-black shrink-0">
-                {data.user.fullName.slice(0, 2).toUpperCase()}
-              </div>
-            )}
+            <UserAvatar name={data.user.fullName} avatarUrl={data.user.avatarUrl} size="xl" rounded="xl" showName={false} />
             <div className="min-w-0 space-y-1">
               <Link href="/users" className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-200 hover:text-white">
                 <ArrowLeft size={12} /> Back to Team Profiles
@@ -287,12 +299,22 @@ export function UserProfile360({ userId }: { userId: string }) {
                 {data.user.phone && <span className="inline-flex items-center gap-1"><Phone size={12} /> {data.user.phone}</span>}
                 {emp?.branch && <span className="inline-flex items-center gap-1"><Building2 size={12} /> {emp.branch.name} [{emp.branch.branchCode}]</span>}
                 {emp?.department && <span className="inline-flex items-center gap-1"><Briefcase size={12} /> {emp.department.name}</span>}
-                {emp?.dateOfJoining && <span className="inline-flex items-center gap-1"><Calendar size={12} /> Joined {String(emp.dateOfJoining).slice(0, 10)}</span>}
+                {emp?.dateOfJoining && <span className="inline-flex items-center gap-1"><Calendar size={12} /> Joined {formatDateDMY(emp.dateOfJoining)}</span>}
+                {(emp?.dateOfBirth || (data.user as { dateOfBirth?: string | null }).dateOfBirth) && (<span className="inline-flex items-center gap-1"><Calendar size={12} /> DOB: {formatDateDMY(emp?.dateOfBirth || (data.user as { dateOfBirth?: string | null }).dateOfBirth)}</span>)}
               </div>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 no-print">
+            {isAdmin && (
+              <select value={(data.user as { profileStatus?: string }).profileStatus || "ACTIVE"} onChange={(e) => updateProfileStatusMut.mutate(e.target.value)} disabled={updateProfileStatusMut.isPending} title="Team Profile Status" className="h-8 px-2.5 rounded-lg bg-white/15 border border-white/30 text-white text-xs font-bold cursor-pointer">
+                <option value="ACTIVE" className="text-slate-900">Profile: ACTIVE</option>
+                <option value="INCOMPLETE" className="text-slate-900">Profile: INCOMPLETE</option>
+                <option value="PENDING_APPROVAL" className="text-slate-900">Profile: PENDING APPROVAL</option>
+                <option value="UPDATE_REQUESTED" className="text-slate-900">Profile: UPDATE REQUESTED</option>
+                <option value="SUSPENDED" className="text-slate-900">Profile: SUSPENDED</option>
+              </select>
+            )}
             {canEditKyc && (
               <Button size="sm" variant="success" onClick={() => setTab("documents")}>
                 <Upload size={13} /> Complete KYC &amp; Docs
@@ -684,6 +706,29 @@ export function UserProfile360({ userId }: { userId: string }) {
                 </CardContent>
               </Card>
             </div>
+          </div>
+        </div>
+      )}
+
+      {profileRequests.length > 0 && (
+        <div className="surface-card p-4 space-y-3 text-xs">
+          <div className="flex items-center justify-between"><h3 className="text-sm font-extrabold">Team Profile Change &amp; Document Requests History ({profileRequests.length})</h3><Badge tone={profileRequests.some((r) => r.status === "PENDING") ? "amber" : "emerald"}>{profileRequests.filter((r) => r.status === "PENDING").length} Pending</Badge></div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="bg-muted border-b border-border"><tr><th className="p-2 text-left">Date</th><th className="p-2 text-left">Type</th><th className="p-2 text-left">Changes / Document</th><th className="p-2 text-left">Reason</th><th className="p-2 text-center">Status</th><th className="p-2 text-right">Action</th></tr></thead>
+              <tbody className="divide-y divide-border/70">
+                {profileRequests.map((pr) => (
+                  <tr key={pr.id}>
+                    <td className="p-2 font-mono whitespace-nowrap">{formatDateTimeDMY(pr.createdAt)}</td>
+                    <td className="p-2"><Badge tone="purple">{pr.requestType.replaceAll("_", " ")}</Badge></td>
+                    <td className="p-2">{pr.documentTitle && <p className="font-bold">{pr.documentTitle}</p>}{pr.documentUrl && <a href={resolveUploadUrl(pr.documentUrl)} target="_blank" rel="noreferrer" className="text-primary hover:underline">View File</a>}{pr.proposedChangesJson && <div className="flex flex-wrap gap-1 mt-0.5">{Object.entries(pr.proposedChangesJson).map(([k, v]) => <span key={k} className="px-1.5 py-0.5 rounded bg-muted font-mono text-[10px]">{k}: {String(v)}</span>)}</div>}</td>
+                    <td className="p-2 text-muted-foreground">{pr.reason || "—"}</td>
+                    <td className="p-2 text-center"><StatusBadge status={pr.status} /></td>
+                    <td className="p-2 text-right">{pr.status === "PENDING" && isAdmin ? <div className="inline-flex gap-1"><Button size="sm" variant="success" onClick={() => reviewProfileReqMut.mutate({ requestId: pr.id, decision: "APPROVED" })} isLoading={reviewProfileReqMut.isPending}>Approve</Button><Button size="sm" variant="danger" onClick={() => reviewProfileReqMut.mutate({ requestId: pr.id, decision: "REJECTED", reviewerRemarks: "Rejected by Admin" })} isLoading={reviewProfileReqMut.isPending}>Reject</Button></div> : <span className="text-[11px] text-muted-foreground">{pr.reviewedBy?.fullName || pr.reviewerRemarks || "—"}</span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
       )}

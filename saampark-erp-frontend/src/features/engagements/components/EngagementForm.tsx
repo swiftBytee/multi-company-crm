@@ -33,19 +33,19 @@ export function EngagementForm({ visible, onClose }: { visible: boolean; onClose
 
   const { data: branches = [] } = useQuery({
     queryKey: ["topbar-branches"], enabled: visible,
-    queryFn: async () => (await apiClient.get<Array<{ id: string; name: string; branchCode: string }>>("/api/org/branches")).data,
+    queryFn: async () => (await apiClient.get<Array<{ id: string; name: string; branchCode: string }>>("/api/org/branches", { all: "true" })).data,
   });
   const { data: clients = [] } = useQuery({
     queryKey: ["erp-clients", null], enabled: visible,
-    queryFn: async () => (await apiClient.get<Array<{ id: string; companyName: string; clientCode: string }>>("/api/crm/clients")).data,
+    queryFn: async () => (await apiClient.get<Array<{ id: string; companyName: string; clientCode: string }>>("/api/crm/clients", { all: "true" })).data,
   });
   const { data: users = [] } = useQuery({
     queryKey: ["rbac-users"], enabled: visible,
-    queryFn: async () => (await apiClient.get<Array<{ id: string; fullName: string; email: string }>>("/api/rbac/users")).data,
+    queryFn: async () => (await apiClient.get<Array<{ id: string; fullName: string; email: string }>>("/api/rbac/users", { all: "true" })).data,
   });
   const { data: teams = [] } = useQuery({
     queryKey: ["rbac-teams"], enabled: visible,
-    queryFn: async () => (await apiClient.get<Array<{ id: string; name: string }>>("/api/rbac/teams")).data,
+    queryFn: async () => (await apiClient.get<Array<{ id: string; name: string }>>("/api/rbac/teams", { all: "true" })).data,
   });
 
   const [branchId, setBranchId] = useState("");

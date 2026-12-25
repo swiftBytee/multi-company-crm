@@ -3,10 +3,13 @@
 import { useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Award, Ban, Copy, ExternalLink, Plus, Printer } from "lucide-react";
+import { Award, Ban, Copy, ExternalLink, Pencil, Plus, Printer } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient } from "@/common/utility/apiClient";
 import { DataTable } from "@/common/components/DataTable";
+import { PaginationBar } from "@/common/components/PaginationBar";
+import { useServerTableState } from "@/common/hooks/useServerTableState";
+import { usePaginatedApi } from "@/common/hooks/usePaginatedApi";
 import { RowActions } from "@/common/components/RowActions";
 import { Tabs } from "@/common/components/Tabs";
 import { AppPopup } from "@/common/components/AppPopup";
@@ -28,6 +31,10 @@ const CertificatePrintModal = dynamic(
 );
 const IdCardPrintModal = dynamic(
   () => import("./components/IdCardPrintModal").then((m) => m.IdCardPrintModal),
+  { ssr: false }
+);
+const IdCardStudioModal = dynamic(
+  () => import("./components/IdCardStudioModal").then((m) => m.IdCardStudioModal),
   { ssr: false }
 );
 const LetterPrintModal = dynamic(
@@ -57,39 +64,25 @@ export function DocumentsIndex() {
   const [tab, setTab] = useState("certs");
   const [printCertId, setPrintCertId] = useState<string | null>(null);
   const [printIdCardId, setPrintIdCardId] = useState<string | null>(null);
+  const [idStudioOpen, setIdStudioOpen] = useState(false);
+  const [editIdCardId, setEditIdCardId] = useState<string | null>(null);
   const [printLetterId, setPrintLetterId] = useState<string | null>(null);
 
-  const { data: idCards = [] } = useQuery({
-    queryKey: ["doc-id-cards"],
-    queryFn: async () =>
-      (await apiClient.get<Array<{ id: string; cardNumber: string; versionNo: number; status: string; publicVerifyToken: string; issuedAt: string; employee: { employeeCode: string; employmentType: string; user: { fullName: string } } }>>("/api/documents/id-cards")).data,
-  });
-  const { data: certs = [], isLoading: loadingCerts } = useQuery({
-    queryKey: ["doc-certs"],
-    queryFn: async () => (await apiClient.get<ClientCertRow[]>("/api/documents/certificates")).data,
-  });
-  const { data: letters = [] } = useQuery({
-    queryKey: ["doc-letters"],
-    queryFn: async () =>
-      (await apiClient.get<Array<{ id: string; letterNo: string; letterType: string; recipientName: string; subject: string; publicVerifyToken: string; issuedDate: string }>>("/api/documents/letters")).data,
-  });
-  const { data: qrLogs = [] } = useQuery({
-    queryKey: ["doc-qr-logs"],
-    queryFn: async () =>
-      (await apiClient.get<Array<{ id: string; scanResult: string; scannedAt: string; ipAddress: string | null; qrDocument: { docType: string; documentNumber: string; holderName: string } }>>("/api/documents/qr-logs")).data,
-  });
-  const { data: employees = [] } = useQuery({
-    queryKey: ["hr-employees"],
-    queryFn: async () => (await apiClient.get<Array<{ id: string; employeeCode: string; employmentType: string; user: { fullName: string } }>>("/api/hr/employees")).data,
-  });
-  const { data: clients = [] } = useQuery({
-    queryKey: ["erp-clients", null],
-    queryFn: async () => (await apiClient.get<Array<{ id: string; companyName: string; clientCode: string }>>("/api/crm/clients")).data,
-  });
-  const { data: branches = [] } = useQuery({
-    queryKey: ["topbar-branches"],
-    queryFn: async () => (await apiClient.get<Array<{ id: string; name: string }>>("/api/org/branches")).data,
-  });
+  const certTbl = useServerTableState({ defaultLimit: 15, defaultSortBy: "issuedDate" });
+  const idTbl = useServerTableState({ defaultLimit: 12 });
+  const letterTbl = useServerTableState({ defaultLimit: 15 });
+  const qrTbl = useServerTableState({ defaultLimit: 15 });
+  const { data: idCardsRes, isFetching: fetchingIds } = usePaginatedApi<{ id: string; cardNumber: string; versionNo: number; status: string; publicVerifyToken: string; issuedAt: string; employee: { employeeCode: string; employmentType: string; user: { fullName: string } } }>(["doc-id-cards"], "/api/documents/id-cards", idTbl.queryParams);
+  const { data: certsRes, isLoading: loadingCerts, isFetching: fetchingCerts } = usePaginatedApi<ClientCertRow>(["doc-certs"], "/api/documents/certificates", certTbl.queryParams);
+  const { data: lettersRes, isFetching: fetchingLetters } = usePaginatedApi<{ id: string; letterNo: string; letterType: string; recipientName: string; subject: string; publicVerifyToken: string; issuedDate: string }>(["doc-letters"], "/api/documents/letters", letterTbl.queryParams);
+  const { data: qrLogsRes, isFetching: fetchingQr } = usePaginatedApi<{ id: string; scanResult: string; scannedAt: string; ipAddress: string | null; qrDocument: { docType: string; documentNumber: string; holderName: string } }>(["doc-qr-logs"], "/api/documents/qr-logs", qrTbl.queryParams);
+  const idCards = idCardsRes?.items ?? [];
+  const certs = certsRes?.items ?? [];
+  const letters = lettersRes?.items ?? [];
+  const qrLogs = qrLogsRes?.items ?? [];
+  const { data: employees = [] } = useQuery({ queryKey: ["hr-employees", "all"], queryFn: async () => (await apiClient.get<Array<{ id: string; employeeCode: string; employmentType: string; user: { fullName: string } }>>("/api/hr/employees", { all: "true" })).data });
+  const { data: clients = [] } = useQuery({ queryKey: ["erp-clients", "all"], queryFn: async () => (await apiClient.get<Array<{ id: string; companyName: string; clientCode: string }>>("/api/crm/clients", { all: "true" })).data });
+  const { data: branches = [] } = useQuery({ queryKey: ["topbar-branches", "all"], queryFn: async () => (await apiClient.get<Array<{ id: string; name: string }>>("/api/org/branches", { all: "true" })).data });
 
   const [modal, setModal] = useState<"id" | "cert" | "letter" | null>(null);
   const [empId, setEmpId] = useState("");
@@ -337,7 +330,7 @@ export function DocumentsIndex() {
         </div>
         <div className="flex flex-wrap gap-1.5">
           <Button variant="secondary" size="sm" onClick={() => setModal("letter")}><Plus size={13} /> Letter</Button>
-          <Button variant="secondary" size="sm" onClick={() => setModal("id")}><Plus size={13} /> Employee ID Card</Button>
+          <Button variant="secondary" size="sm" onClick={() => { setEditIdCardId(null); setIdStudioOpen(true); }}><Plus size={13} /> Employee ID Card</Button>
           <Button size="sm" onClick={() => setModal("cert")}><Plus size={13} /> Issue Client Certificate</Button>
         </div>
       </div>
@@ -346,10 +339,10 @@ export function DocumentsIndex() {
         activeTab={tab}
         onChange={setTab}
         tabs={[
-          { id: "certs", label: `Client Service Certificates (${certs.length})` },
-          { id: "id-cards", label: `Employee ID Cards (${idCards.length})` },
-          { id: "letters", label: `Official Letters (${letters.length})` },
-          { id: "logs", label: `QR Scan Audit (${qrLogs.length})` },
+          { id: "certs", label: `Client Service Certificates (${certsRes?.meta.total ?? certs.length})` },
+          { id: "id-cards", label: `Employee ID Cards (${idCardsRes?.meta.total ?? idCards.length})` },
+          { id: "letters", label: `Official Letters (${lettersRes?.meta.total ?? letters.length})` },
+          { id: "logs", label: `QR Scan Audit (${qrLogsRes?.meta.total ?? qrLogs.length})` },
         ]}
       />
 
@@ -358,6 +351,7 @@ export function DocumentsIndex() {
           columns={certColumns}
           data={certs}
           isLoading={loadingCerts}
+          serverPagination={certTbl.bindServerPagination(certsRes?.meta, fetchingCerts)}
           searchPlaceholder="Search certificate no, client, purchased service..."
         />
       )}
@@ -371,8 +365,9 @@ export function DocumentsIndex() {
                 <StatusBadge status={c.status} />
               </div>
               <div className="flex items-center justify-between pt-2 border-t border-border">
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 flex-wrap">
                   <Button size="sm" onClick={() => setPrintIdCardId(c.id)}><Printer size={12} /> Print ID</Button>
+                  <Button size="sm" variant="secondary" onClick={() => { setEditIdCardId(c.id); setIdStudioOpen(true); }}><Pencil size={12} /> Edit</Button>
                   <Button size="sm" variant="secondary" onClick={() => openVerify(c.publicVerifyToken)}><ExternalLink size={12} /> Verify</Button>
                 </div>
                 {c.status === "ACTIVE" && <Button size="sm" variant="danger" onClick={() => revokeIdMut.mutate(c.id)}><Ban size={12} /> Revoke</Button>}
@@ -382,7 +377,12 @@ export function DocumentsIndex() {
         </div>
       )}
 
+      {tab === "id-cards" && (
+        <PaginationBar page={idTbl.page} limit={idTbl.limit} total={idCardsRes?.meta.total ?? idCards.length} totalPages={idCardsRes?.meta.totalPages} isFetching={fetchingIds} onPageChange={idTbl.setPage} onLimitChange={idTbl.setLimit} pageSizeOptions={[6, 12, 24, 48]} />
+      )}
+
       {tab === "letters" && (
+        <div className="space-y-3">
         <div className="card-3d overflow-x-auto">
           <table className="w-full text-xs">
             <thead className="bg-muted border-b border-border"><tr><th className="p-2.5 text-left">Letter No</th><th className="p-2.5 text-left">Type / Recipient</th><th className="p-2.5 text-left">Subject</th><th className="p-2.5 text-right">Verify</th></tr></thead>
@@ -403,9 +403,12 @@ export function DocumentsIndex() {
             </tbody>
           </table>
         </div>
+        <PaginationBar page={letterTbl.page} limit={letterTbl.limit} total={lettersRes?.meta.total ?? letters.length} totalPages={lettersRes?.meta.totalPages} isFetching={fetchingLetters} onPageChange={letterTbl.setPage} onLimitChange={letterTbl.setLimit} />
+        </div>
       )}
 
       {tab === "logs" && (
+        <div className="space-y-3">
         <div className="card-3d overflow-x-auto">
           <table className="w-full text-xs">
             <thead className="bg-muted border-b border-border"><tr><th className="p-2.5 text-left">Time</th><th className="p-2.5 text-left">Document</th><th className="p-2.5 text-left">Holder</th><th className="p-2.5 text-center">Scan Result</th></tr></thead>
@@ -415,6 +418,8 @@ export function DocumentsIndex() {
               ))}
             </tbody>
           </table>
+        </div>
+        <PaginationBar page={qrTbl.page} limit={qrTbl.limit} total={qrLogsRes?.meta.total ?? qrLogs.length} totalPages={qrLogsRes?.meta.totalPages} isFetching={fetchingQr} onPageChange={qrTbl.setPage} onLimitChange={qrTbl.setLimit} />
         </div>
       )}
 
@@ -505,7 +510,24 @@ export function DocumentsIndex() {
       </AppPopup>
 
       <CertificatePrintModal id={printCertId} onClose={() => setPrintCertId(null)} />
-      <IdCardPrintModal id={printIdCardId} onClose={() => setPrintIdCardId(null)} />
+      <IdCardPrintModal
+        id={printIdCardId}
+        onClose={() => setPrintIdCardId(null)}
+        onEdit={(id) => {
+          setEditIdCardId(id);
+          setIdStudioOpen(true);
+        }}
+      />
+      <IdCardStudioModal
+        visible={idStudioOpen}
+        editCardId={editIdCardId}
+        employees={employees}
+        onClose={() => {
+          setIdStudioOpen(false);
+          setEditIdCardId(null);
+        }}
+        onSuccess={(id) => setPrintIdCardId(id)}
+      />
       <LetterPrintModal id={printLetterId} onClose={() => setPrintLetterId(null)} />
     </div>
   );

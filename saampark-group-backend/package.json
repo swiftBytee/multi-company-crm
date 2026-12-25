@@ -1,6 +1,6 @@
 {
   "name": "saampark-group-backend",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "Saampark Group Control Plane - Central Auth, Companies, Dynamic Roles, Cross-Domain SSO & MySQL Tenant Provisioner",
   "main": "dist/server.js",
   "scripts": {

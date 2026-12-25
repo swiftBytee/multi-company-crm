@@ -5,6 +5,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { Building2, FileText, GitBranch, Lock, Store, Unlock } from "lucide-react";
 import { toast } from "sonner";
 import { DataTable } from "@/common/components/DataTable";
+import type { ServerTablePaginationBinding } from "@/common/hooks/useServerTableState";
 import { RowActions } from "@/common/components/RowActions";
 import { StatusBadge } from "@/common/components/StatusBadge";
 import { UserAvatar } from "@/common/components/UserAvatar";
@@ -28,6 +29,7 @@ export function LeadTable({
   onEdit,
   onDelete,
   toolbarRight,
+  serverPagination,
 }: {
   data: LeadRecord[];
   isLoading: boolean;
@@ -35,6 +37,7 @@ export function LeadTable({
   onEdit: (l: LeadRecord) => void;
   onDelete: (l: LeadRecord) => void;
   toolbarRight?: ReactNode;
+  serverPagination?: ServerTablePaginationBinding;
 }) {
   const { user, activeRole } = useTenantStore();
   const isAdmin = Boolean(user?.isSuperAdmin || ["super-admin", "admin"].includes(activeRole?.slug || ""));
@@ -196,6 +199,8 @@ export function LeadTable({
       dateFieldKey="createdAt"
       exportFilename="leads-pipeline.csv"
       toolbarRight={toolbarRight}
+      hidePagination={!serverPagination}
+      serverPagination={serverPagination}
       searchPlaceholder="Search lead code, name, phone, secondary phone, city..."
     />
   );

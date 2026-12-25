@@ -1,6 +1,6 @@
 {
   "name": "saampark-group-frontend",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "private": true,
   "description": "Saampark Group Control Plane Frontend (Next.js + Tailwind v4 + shadcn/ui + TanStack Query)",
   "scripts": {

@@ -1,16 +1,29 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/common/utility/apiClient";
+import { normalizePaginationMeta, type PaginatedResult } from "@/common/constants/types";
 import type { ClientFormValues, ClientRecord } from "../schemas/client.schema";
 
 export const CLIENTS_KEY = ["erp-clients"] as const;
 
 export function useClients(branchId?: string | null) {
   return useQuery({
-    queryKey: [...CLIENTS_KEY, branchId],
+    queryKey: [...CLIENTS_KEY, "all", branchId],
     queryFn: async () =>
-      (await apiClient.get<ClientRecord[]>("/api/crm/clients", { branchId: branchId ?? undefined })).data,
+      (await apiClient.get<ClientRecord[]>("/api/crm/clients", { all: "true", branchId: branchId ?? undefined })).data,
+  });
+}
+
+export function usePaginatedClients(params: Record<string, unknown>) {
+  return useQuery({
+    queryKey: [...CLIENTS_KEY, "paginated", params],
+    placeholderData: keepPreviousData,
+    queryFn: async (): Promise<PaginatedResult<ClientRecord>> => {
+      const res = await apiClient.get<ClientRecord[]>("/api/crm/clients", params);
+      const items = res.data ?? [];
+      return { items, meta: normalizePaginationMeta(res.meta, items.length, Number(params.page || 1), Number(params.limit || 15)) };
+    },
   });
 }
 

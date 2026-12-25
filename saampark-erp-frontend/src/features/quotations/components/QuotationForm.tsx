@@ -66,17 +66,17 @@ export function QuotationForm({ visible, editId, fromInvoiceId, onClose }: { vis
   const { data: clients = [] } = useQuery({
     queryKey: ["erp-clients", null],
     enabled: visible,
-    queryFn: async () => (await apiClient.get<Array<{ id: string; companyName: string; clientCode: string }>>("/api/crm/clients")).data,
+    queryFn: async () => (await apiClient.get<Array<{ id: string; companyName: string; clientCode: string }>>("/api/crm/clients", { all: "true" })).data,
   });
   const { data: leads = [] } = useQuery({
     queryKey: ["erp-leads", {}],
     enabled: visible,
-    queryFn: async () => (await apiClient.get<Array<{ id: string; businessName: string; leadCode: string }>>("/api/crm/leads")).data,
+    queryFn: async () => (await apiClient.get<Array<{ id: string; businessName: string; leadCode: string }>>("/api/crm/leads", { all: "true" })).data,
   });
   const { data: services = [] } = useQuery({
     queryKey: ["erp-services"],
     enabled: visible,
-    queryFn: async () => (await apiClient.get<ServiceLookupItem[]>("/api/services")).data,
+    queryFn: async () => (await apiClient.get<ServiceLookupItem[]>("/api/services", { all: "true" })).data,
   });
 
   const { control, register, handleSubmit, reset, watch, setValue, formState: { errors } } = useForm<QuotationFormValues>({

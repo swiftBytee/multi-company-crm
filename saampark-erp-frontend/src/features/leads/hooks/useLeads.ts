@@ -1,22 +1,56 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/common/utility/apiClient";
+import { normalizePaginationMeta, type PaginatedResult } from "@/common/constants/types";
 import type { LeadFormValues, LeadRecord } from "../schemas/lead.schema";
 
 export const LEADS_KEY = ["erp-leads"] as const;
 
+export interface LeadsSummaryMeta {
+  totalAll: number;
+  filteredTotal?: number;
+  statusTotal?: number;
+  openCount?: number;
+  lockedCount: number;
+  memberTotal?: number;
+  stageTotal?: number;
+  sourceTotal?: number;
+  reminderTotal?: number;
+  newCustomerCount?: number;
+  existingCustomerCount?: number;
+  byStage?: Record<string, number>;
+  byKanbanStage?: Record<string, number>;
+  bySource?: Record<string, number>;
+  byMember?: Record<string, number>;
+  byReminder?: { OVERDUE: number; TODAY: number; UPCOMING: number };
+}
+
 export function useLeads(filters?: { branchId?: string | null; status?: string; financialYear?: string }) {
   return useQuery({
-    queryKey: [...LEADS_KEY, filters],
+    queryKey: [...LEADS_KEY, "all", filters],
     queryFn: async () =>
       (
         await apiClient.get<LeadRecord[]>("/api/crm/leads", {
+          all: "true",
           branchId: filters?.branchId || undefined,
           status: filters?.status || undefined,
           financialYear: filters?.financialYear && filters.financialYear !== "ALL" ? filters.financialYear : undefined,
         })
       ).data,
+  });
+}
+
+export function usePaginatedLeads(params: Record<string, unknown>) {
+  return useQuery({
+    queryKey: [...LEADS_KEY, "paginated", params],
+    placeholderData: keepPreviousData,
+    queryFn: async (): Promise<PaginatedResult<LeadRecord, LeadsSummaryMeta>> => {
+      const res = await apiClient.get<LeadRecord[]>("/api/crm/leads", params);
+      const items = res.data ?? [];
+      const meta = normalizePaginationMeta(res.meta, items.length, Number(params.page || 1), Number(params.limit || 15));
+      return { items, meta: meta as PaginatedResult<LeadRecord, LeadsSummaryMeta>["meta"] };
+    },
   });
 }
 
@@ -43,6 +77,8 @@ function cleanLead(v: LeadFormValues) {
         ? v.estimatedBudget
         : undefined,
     reminderDate: v.reminderDate || null,
+    isExistingCustomer: Boolean(v.isExistingCustomer),
+    existingClientId: v.isExistingCustomer && v.existingClientId ? v.existingClientId : null,
   };
 }
 
@@ -138,5 +174,14 @@ export function useConvertLead() {
       qc.invalidateQueries({ queryKey: LEADS_KEY });
       qc.invalidateQueries({ queryKey: ["erp-clients"] });
     },
+  });
+}
+
+export function useBulkAdvanceLeadStages() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: { leadIds: string[]; stages: string[]; remarks?: string; reminderDate?: string | null; reminderTime?: string | null; clientOtp?: string }) =>
+      (await apiClient.post<{ count: number }>("/api/crm/leads/bulk-stage", body)).data,
+    onSuccess: () => { qc.invalidateQueries({ queryKey: LEADS_KEY }); qc.invalidateQueries({ queryKey: ["erp-lead-detail"] }); },
   });
 }

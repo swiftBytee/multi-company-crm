@@ -5,6 +5,7 @@ import { addCycles, getFinancialYear } from "../../shared/date";
 import { recordAutoExpense } from "../../shared/autoExpense";
 import { syncEngagementReminders } from "../../core/reminders/reminder.service";
 import { classifyMediaType, toPublicUploadUrl } from "../../shared/middleware/upload";
+import type { BranchOnlyWhere, BranchScopeWhere } from "../../shared/middleware/branchScope";
 
 export function serializeTicketUploads(files: Express.Multer.File[] | undefined) {
   if (!Array.isArray(files) || files.length === 0) return [];
@@ -101,14 +102,11 @@ export async function provisionComplimentaryOffersForProject(
 ) {
   if (!offers.length) return [];
 
-  // Resolve a Hosting/Domain/AMC ServiceMaster (or auto-create one cleanly if catalog doesn't have one)
+  // Resolve a Hosting/Domain/AMC ServiceMaster ONLY (never pick a Digital Marketing subscription!)
   let hostingService = await db.serviceMaster.findFirst({
     where: {
       isActive: true,
-      OR: [
-        { category: { slug: { in: ["domain-service", "cloud-service", "maintenance-service", "cloud-and-maintenance-service"] } } },
-        { serviceType: ServiceType.SUBSCRIPTION },
-      ],
+      category: { slug: { in: ["domain-service", "cloud-service", "maintenance-service", "cloud-and-maintenance-service"] } },
     },
     orderBy: { createdAt: "asc" },
   });
@@ -240,4 +238,469 @@ export async function provisionComplimentaryOffersForProject(
   }
 
   return createdEngagements;
+}
+export type UnifiedWorkSource =
+  | "TASK"
+  | "LEAD_FOLLOWUP"
+  | "PROJECT_DEADLINE"
+  | "MILESTONE"
+  | "DM_DELIVERABLE"
+  | "LEGAL_FILING"
+  | "SUPPORT_TICKET";
+
+export interface UnifiedWorkItem {
+  uid: string;
+  entityId: string;
+  source: UnifiedWorkSource;
+  code: string;
+  title: string;
+  subtitle: string;
+  dueDate: string | null;
+  dueTime: string | null;
+  priority: string;
+  status: string;
+  isOverdue: boolean;
+  isToday: boolean;
+  isLocked: boolean;
+  progressLabel: string | null;
+  href: string;
+  assignee: { id?: string; fullName: string; avatarUrl?: string | null } | null;
+  canQuickComplete: boolean;
+}
+
+function toIsoDateOnly(d: Date | string | null | undefined): string | null {
+  if (!d) return null;
+  const dt = d instanceof Date ? d : new Date(d);
+  if (Number.isNaN(dt.getTime())) return null;
+  return dt.toISOString().slice(0, 10);
+}
+
+export async function getUnifiedTasksFeed(
+  db: PrismaClient,
+  params: {
+    userId: string;
+    isAdmin: boolean;
+    filterAssignedToId?: string | null;
+    branchOnlyWhere: BranchOnlyWhere;
+    branchScopeWhere: BranchScopeWhere;
+    sourceFilter?: string | null;
+  }
+) {
+  const targetUserId = params.isAdmin ? (params.filterAssignedToId || null) : params.userId;
+
+  // Resolve team pods the target user belongs to (so team-assigned projects, milestones & deliverables show up!)
+  let teamIds: string[] = [];
+  if (targetUserId) {
+    const memberships = await db.teamMember.findMany({
+      where: { userId: targetUserId },
+      select: { teamId: true },
+    });
+    teamIds = memberships.map((m) => m.teamId);
+  }
+
+  const assignmentFilter = targetUserId
+    ? {
+        assignments: {
+          some: {
+            isActive: true,
+            OR: [{ userId: targetUserId }, ...(teamIds.length > 0 ? [{ teamId: { in: teamIds } }] : [])],
+          },
+        },
+      }
+    : {};
+
+  const deliverableAssigneeFilter = targetUserId
+    ? {
+        OR: [
+          { assignedToUserId: targetUserId },
+          ...(teamIds.length > 0 ? [{ assignedTeamId: { in: teamIds } }] : []),
+        ],
+      }
+    : {};
+
+  const leadAssigneeFilter = targetUserId
+    ? {
+        OR: [
+          { assignedToId: targetUserId },
+          { ownerId: targetUserId },
+          { telecallerId: targetUserId },
+        ],
+      }
+    : {};
+
+  const [tasks, leads, projects, milestones, deliverables, legalRecords, tickets] = await Promise.all([
+    // 1. Open Manual / Project / Engagement Tasks
+    db.task.findMany({
+      where: {
+        ...params.branchOnlyWhere,
+        status: { not: "DONE" },
+        ...(targetUserId ? { assignedToId: targetUserId } : {}),
+      },
+      include: {
+        project: { select: { id: true, projectCode: true, title: true } },
+        engagement: { select: { id: true, engagementCode: true, service: { select: { name: true } } } },
+        assignedTo: { select: { id: true, fullName: true, avatarUrl: true } },
+      },
+      orderBy: [{ dueDate: "asc" }, { createdAt: "desc" }],
+      take: 250,
+    }),
+
+    // 2. Active Lead Follow-Ups (with a scheduled reminderDate)
+    db.lead.findMany({
+      where: {
+        deletedAt: null,
+        ...params.branchScopeWhere,
+        status: { notIn: ["WON", "LOST"] },
+        reminderDate: { not: null },
+        ...leadAssigneeFilter,
+      },
+      select: {
+        id: true,
+        leadCode: true,
+        businessName: true,
+        primaryContact: true,
+        phone: true,
+        status: true,
+        reminderDate: true,
+        reminderTime: true,
+        reminderNotes: true,
+        isLocked: true,
+        assignedTo: { select: { id: true, fullName: true, avatarUrl: true } },
+        owner: { select: { id: true, fullName: true, avatarUrl: true } },
+        telecaller: { select: { id: true, fullName: true, avatarUrl: true } },
+      },
+      orderBy: [{ reminderDate: "asc" }],
+      take: 200,
+    }),
+
+    // 3. Active Projects with Deadlines
+    db.project.findMany({
+      where: {
+        deletedAt: null,
+        ...params.branchScopeWhere,
+        status: { not: ProjectStatus.COMPLETED },
+        deadlineDate: { not: null },
+        ...assignmentFilter,
+      },
+      include: {
+        client: { select: { companyName: true } },
+        assignments: {
+          where: { isActive: true },
+          include: { user: { select: { id: true, fullName: true, avatarUrl: true } } },
+          take: 1,
+        },
+      },
+      orderBy: [{ deadlineDate: "asc" }],
+      take: 150,
+    }),
+
+    // 4. Incomplete Project Milestones with Due Dates
+    db.projectMilestone.findMany({
+      where: {
+        isCompleted: false,
+        dueDate: { not: null },
+        project: {
+          deletedAt: null,
+          ...params.branchScopeWhere,
+          status: { not: ProjectStatus.COMPLETED },
+          ...assignmentFilter,
+        },
+      },
+      include: {
+        project: {
+          select: {
+            id: true,
+            projectCode: true,
+            title: true,
+            client: { select: { companyName: true } },
+            assignments: {
+              where: { isActive: true },
+              include: { user: { select: { id: true, fullName: true, avatarUrl: true } } },
+              take: 1,
+            },
+          },
+        },
+      },
+      orderBy: [{ dueDate: "asc" }],
+      take: 200,
+    }),
+
+    // 5. Incomplete Digital Marketing / Retainer Cycle Deliverables
+    db.cycleDeliverable.findMany({
+      where: {
+        status: { not: "COMPLETED" },
+        ...deliverableAssigneeFilter,
+        cycle: {
+          engagement: {
+            deletedAt: null,
+            status: "ACTIVE",
+            ...params.branchScopeWhere,
+          },
+        },
+      },
+      include: {
+        assignedToUser: { select: { id: true, fullName: true, avatarUrl: true } },
+        cycle: {
+          select: {
+            cycleLabel: true,
+            periodEnd: true,
+            engagement: {
+              select: {
+                id: true,
+                engagementCode: true,
+                client: { select: { companyName: true } },
+                service: { select: { name: true } },
+              },
+            },
+          },
+        },
+      },
+      orderBy: [{ dueDate: "asc" }],
+      take: 200,
+    }),
+
+    // 6. Active Legal & Compliance Deadlines
+    db.legalComplianceRecord.findMany({
+      where: {
+        deletedAt: null,
+        ...params.branchScopeWhere,
+        status: { in: ["ACTIVE", "DUE_SOON", "DOCS_PENDING", "OVERDUE"] },
+        ...(targetUserId ? { assignedToUserId: targetUserId } : {}),
+      },
+      include: {
+        client: { select: { companyName: true } },
+        category: { select: { name: true } },
+        assignedTo: { select: { id: true, fullName: true, avatarUrl: true } },
+      },
+      orderBy: [{ dueOrExpiryDate: "asc" }],
+      take: 150,
+    }),
+
+    // 7. Open Support Tickets
+    db.supportTicket.findMany({
+      where: {
+        ...params.branchOnlyWhere,
+        status: { in: ["OPEN", "IN_PROGRESS", "WAITING_CLIENT"] },
+        ...(targetUserId ? { assignedToId: targetUserId } : {}),
+      },
+      include: {
+        client: { select: { companyName: true } },
+        project: { select: { projectCode: true } },
+        assignedTo: { select: { id: true, fullName: true, avatarUrl: true } },
+      },
+      orderBy: [{ createdAt: "desc" }],
+      take: 150,
+    }),
+  ]);
+
+  // Use India Standard Time (UTC+5:30) date boundary for accurate "Today" vs "Overdue"
+  const istNow = new Date(Date.now() + 330 * 60 * 1000);
+  const todayIso = istNow.toISOString().slice(0, 10);
+
+  const items: UnifiedWorkItem[] = [];
+
+  for (const t of tasks) {
+    const due = toIsoDateOnly(t.dueDate);
+    items.push({
+      uid: `TASK:${t.id}`,
+      entityId: t.id,
+      source: "TASK",
+      code: t.project?.projectCode || t.engagement?.engagementCode || "TASK",
+      title: t.title,
+      subtitle: t.project
+        ? `${t.project.projectCode} — ${t.project.title}`
+        : t.engagement
+          ? `${t.engagement.engagementCode} — ${t.engagement.service?.name || "Retainer"}`
+          : "General Daily Task",
+      dueDate: due,
+      dueTime: null,
+      priority: t.priority,
+      status: t.status,
+      isOverdue: Boolean(due && due < todayIso),
+      isToday: Boolean(due && due === todayIso),
+      isLocked: false,
+      progressLabel: null,
+      href: t.project ? `/projects/${t.project.id}` : t.engagement ? `/engagements/${t.engagement.id}` : "/tasks",
+      assignee: t.assignedTo ?? null,
+      canQuickComplete: true,
+    });
+  }
+
+  for (const l of leads) {
+    const due = toIsoDateOnly(l.reminderDate);
+    const person = l.assignedTo || l.owner || l.telecaller || null;
+    items.push({
+      uid: `LEAD_FOLLOWUP:${l.id}`,
+      entityId: l.id,
+      source: "LEAD_FOLLOWUP",
+      code: l.leadCode,
+      title: `Follow-up: ${l.businessName}`,
+      subtitle: `${l.primaryContact} • ${l.phone}${l.reminderNotes ? ` • ${l.reminderNotes.slice(0, 60)}` : ""}`,
+      dueDate: due,
+      dueTime: l.reminderTime || null,
+      priority: l.isLocked || (due && due < todayIso) ? "URGENT" : due === todayIso ? "HIGH" : "MEDIUM",
+      status: l.status,
+      isOverdue: Boolean(due && due < todayIso),
+      isToday: Boolean(due && due === todayIso),
+      isLocked: l.isLocked,
+      progressLabel: l.isLocked ? "LOCKED" : null,
+      href: "/leads",
+      assignee: person,
+      canQuickComplete: false,
+    });
+  }
+
+  for (const p of projects) {
+    const due = toIsoDateOnly(p.deadlineDate);
+    items.push({
+      uid: `PROJECT_DEADLINE:${p.id}`,
+      entityId: p.id,
+      source: "PROJECT_DEADLINE",
+      code: p.projectCode,
+      title: `Project Deadline: ${p.title}`,
+      subtitle: `Client: ${p.client.companyName}`,
+      dueDate: due,
+      dueTime: null,
+      priority: due && due <= todayIso ? "URGENT" : "HIGH",
+      status: p.status,
+      isOverdue: Boolean(due && due < todayIso),
+      isToday: Boolean(due && due === todayIso),
+      isLocked: false,
+      progressLabel: `${p.progressPercent}%`,
+      href: `/projects/${p.id}`,
+      assignee: p.assignments[0]?.user ?? null,
+      canQuickComplete: false,
+    });
+  }
+
+  for (const ms of milestones) {
+    const due = toIsoDateOnly(ms.dueDate);
+    items.push({
+      uid: `MILESTONE:${ms.id}`,
+      entityId: ms.id,
+      source: "MILESTONE",
+      code: ms.project.projectCode,
+      title: `Milestone: ${ms.title}`,
+      subtitle: `${ms.project.title} • ${ms.project.client.companyName}`,
+      dueDate: due,
+      dueTime: null,
+      priority: due && due < todayIso ? "URGENT" : due === todayIso ? "HIGH" : "MEDIUM",
+      status: "PENDING",
+      isOverdue: Boolean(due && due < todayIso),
+      isToday: Boolean(due && due === todayIso),
+      isLocked: false,
+      progressLabel: null,
+      href: `/projects/${ms.project.id}`,
+      assignee: ms.project.assignments[0]?.user ?? null,
+      canQuickComplete: true,
+    });
+  }
+
+  for (const d of deliverables) {
+    const due = toIsoDateOnly(d.dueDate || d.cycle.periodEnd);
+    const eng = d.cycle.engagement;
+    items.push({
+      uid: `DM_DELIVERABLE:${d.id}`,
+      entityId: d.id,
+      source: "DM_DELIVERABLE",
+      code: eng.engagementCode,
+      title: d.title,
+      subtitle: `${eng.client.companyName} • ${d.cycle.cycleLabel} (${eng.service.name})`,
+      dueDate: due,
+      dueTime: null,
+      priority: due && due < todayIso ? "HIGH" : "MEDIUM",
+      status: d.status,
+      isOverdue: Boolean(due && due < todayIso),
+      isToday: Boolean(due && due === todayIso),
+      isLocked: false,
+      progressLabel: `${d.completedCount}/${d.targetCount} ${d.unitLabel}`,
+      href: `/engagements/${eng.id}`,
+      assignee: d.assignedToUser ?? null,
+      canQuickComplete: false,
+    });
+  }
+
+  for (const lg of legalRecords) {
+    const due = toIsoDateOnly(lg.dueOrExpiryDate);
+    items.push({
+      uid: `LEGAL_FILING:${lg.id}`,
+      entityId: lg.id,
+      source: "LEGAL_FILING",
+      code: lg.recordCode,
+      title: lg.title,
+      subtitle: `${lg.client.companyName} • ${lg.category.name}`,
+      dueDate: due,
+      dueTime: null,
+      priority: lg.status === "OVERDUE" || (due && due < todayIso) ? "URGENT" : due === todayIso ? "HIGH" : "MEDIUM",
+      status: lg.status,
+      isOverdue: Boolean(due && due < todayIso),
+      isToday: Boolean(due && due === todayIso),
+      isLocked: false,
+      progressLabel: null,
+      href: "/legal-services",
+      assignee: lg.assignedTo ?? null,
+      canQuickComplete: false,
+    });
+  }
+
+  for (const tk of tickets) {
+    const createdIso = toIsoDateOnly(tk.createdAt);
+    items.push({
+      uid: `SUPPORT_TICKET:${tk.id}`,
+      entityId: tk.id,
+      source: "SUPPORT_TICKET",
+      code: tk.ticketNo,
+      title: tk.subject,
+      subtitle: `${tk.client.companyName}${tk.project ? ` • ${tk.project.projectCode}` : ""}`,
+      dueDate: createdIso,
+      dueTime: null,
+      priority: tk.priority,
+      status: tk.status,
+      isOverdue: false,
+      isToday: createdIso === todayIso,
+      isLocked: false,
+      progressLabel: null,
+      href: "/tickets",
+      assignee: tk.assignedTo ?? null,
+      canQuickComplete: false,
+    });
+  }
+
+  const filtered = params.sourceFilter && params.sourceFilter !== "ALL"
+    ? items.filter((it) => it.source === params.sourceFilter)
+    : items;
+
+  const prioWeight: Record<string, number> = { URGENT: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
+  filtered.sort((a, b) => {
+    const bucket = (x: UnifiedWorkItem) => (x.isOverdue ? 0 : x.isToday ? 1 : x.dueDate ? 2 : 3);
+    const ba = bucket(a);
+    const bb = bucket(b);
+    if (ba !== bb) return ba - bb;
+    if (a.dueDate && b.dueDate && a.dueDate !== b.dueDate) return a.dueDate.localeCompare(b.dueDate);
+    return (prioWeight[a.priority] ?? 2) - (prioWeight[b.priority] ?? 2);
+  });
+
+  const bySource: Record<UnifiedWorkSource, number> = {
+    TASK: 0,
+    LEAD_FOLLOWUP: 0,
+    PROJECT_DEADLINE: 0,
+    MILESTONE: 0,
+    DM_DELIVERABLE: 0,
+    LEGAL_FILING: 0,
+    SUPPORT_TICKET: 0,
+  };
+  for (const it of items) bySource[it.source] += 1;
+
+  return {
+    todayIso,
+    summary: {
+      total: items.length,
+      todayCount: items.filter((i) => i.isToday).length,
+      overdueCount: items.filter((i) => i.isOverdue).length,
+      upcomingCount: items.filter((i) => !i.isOverdue && !i.isToday && Boolean(i.dueDate)).length,
+      noDateCount: items.filter((i) => !i.dueDate).length,
+      bySource,
+    },
+    items: filtered,
+  };
 }

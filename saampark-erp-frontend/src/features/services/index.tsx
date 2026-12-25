@@ -8,8 +8,12 @@ import { KpiCard } from "@/common/components/KpiCard";
 import { Tabs } from "@/common/components/Tabs";
 import { Badge } from "@/common/components/ui/badge";
 import { Button } from "@/common/components/ui/button";
+import { useServerTableState } from "@/common/hooks/useServerTableState";
 import {
   useDeliverableTasks,
+  usePaginatedDeliverableTasks,
+  usePaginatedServiceCategories,
+  usePaginatedServicesList,
   useServiceCategories,
   useServicesList,
   type DeliverableTask,
@@ -30,9 +34,15 @@ export function ServicesIndex() {
   const [tab, setTab] = useState("services");
   const [modal, setModal] = useState<"category" | "service" | "task" | "plan" | "discount" | null>(null);
 
-  const { data: categories = [], isLoading: loadingCats } = useServiceCategories();
-  const { data: services = [], isLoading: loadingServices } = useServicesList();
-  const { data: tasks = [], isLoading: loadingTasks } = useDeliverableTasks();
+  const srvTbl = useServerTableState({ defaultLimit: 15 });
+  const taskTbl = useServerTableState({ defaultLimit: 15 });
+  const catTbl = useServerTableState({ defaultLimit: 15 });
+  const { data: categories = [] } = useServiceCategories();
+  const { data: services = [] } = useServicesList();
+  const { data: tasks = [] } = useDeliverableTasks();
+  const { data: srvRes, isLoading: loadingServices, isFetching: fetchingSrv } = usePaginatedServicesList(srvTbl.queryParams);
+  const { data: taskRes, isLoading: loadingTasks, isFetching: fetchingTasks } = usePaginatedDeliverableTasks(taskTbl.queryParams);
+  const { data: catRes, isLoading: loadingCats, isFetching: fetchingCats } = usePaginatedServiceCategories(catTbl.queryParams);
 
   const flatPlans = useMemo<FlatPlanRow[]>(
     () =>
@@ -262,16 +272,16 @@ export function ServicesIndex() {
       />
 
       {tab === "services" && (
-        <DataTable columns={serviceColumns} data={services} isLoading={loadingServices} searchPlaceholder="Search service name, code, HSN..." />
+        <DataTable columns={serviceColumns} data={srvRes?.items ?? []} isLoading={loadingServices} serverPagination={srvTbl.bindServerPagination(srvRes?.meta, fetchingSrv)} searchPlaceholder="Search service name, code, HSN..." />
       )}
       {tab === "plans" && (
         <DataTable columns={planColumns} data={flatPlans} isLoading={loadingServices} searchPlaceholder="Search plan name, service, deliverables..." />
       )}
       {tab === "tasks" && (
-        <DataTable columns={taskColumns} data={tasks} isLoading={loadingTasks} searchPlaceholder="Search deliverable task code, name, unit..." />
+        <DataTable columns={taskColumns} data={taskRes?.items ?? []} isLoading={loadingTasks} serverPagination={taskTbl.bindServerPagination(taskRes?.meta, fetchingTasks)} searchPlaceholder="Search deliverable task code, name, unit..." />
       )}
       {tab === "categories" && (
-        <DataTable columns={categoryColumns} data={categories} isLoading={loadingCats} searchPlaceholder="Search categories..." />
+        <DataTable columns={categoryColumns} data={catRes?.items ?? []} isLoading={loadingCats} serverPagination={catTbl.bindServerPagination(catRes?.meta, fetchingCats)} searchPlaceholder="Search categories..." />
       )}
 
       <ServiceCatalogModals modal={modal} onClose={() => setModal(null)} categories={categories} services={services} tasks={tasks} />

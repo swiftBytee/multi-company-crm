@@ -1,6 +1,7 @@
 import { AttendanceStatus, EmployeeCategory, EmploymentStatus, GeofenceVerifyStatus, PayrollStatus, PunchSource, PunchType, PunchWorkContext, VerifiableDocType } from "@prisma/client";
 import { asyncHandler } from "../../shared/asyncHandler";
 import { sendSuccess } from "../../shared/response";
+import { parsePagination, sendPaginated } from "../../shared/pagination";
 import { AppError } from "../../shared/errors";
 import { haversineDistanceMeters } from "../../shared/geo";
 import { nextDocumentNumber, round2 } from "../../shared/finance";
@@ -84,22 +85,31 @@ export const createHolidays = asyncHandler(async (req, res) => {
 
 // --- Employees (3 categories: FIXED_SALARY, COMMISSION_BASED, SALES_FIELD) ---
 export const listEmployees = asyncHandler(async (req, res) => {
+  const p = parsePagination(req, { defaultLimit: 15 });
   const branchWhere = await buildBranchScopeWhere(req);
-  return sendSuccess(res, await req.tenantDb.employeeProfile.findMany({
-    where: {
-      ...branchWhere,
-      ...(req.query.employeeCategory ? { employeeCategory: String(req.query.employeeCategory) as EmployeeCategory } : {}),
-    },
-    include: {
-      user: { select: { id: true, fullName: true, email: true, phone: true, avatarUrl: true } },
-      branch: { select: { id: true, name: true, branchCode: true } },
-      subBranch: { select: { id: true, name: true, subBranchCode: true } },
-      department: { select: { id: true, name: true } },
-      designation: { select: { id: true, title: true } },
-      shift: true,
-    },
-    orderBy: { createdAt: "desc" },
-  }));
+  const where = {
+    ...branchWhere,
+    ...(req.query.employeeCategory ? { employeeCategory: String(req.query.employeeCategory) as EmployeeCategory } : {}),
+    ...(p.search ? { OR: [{ employeeCode: { contains: p.search } }, { biometricDevicePin: { contains: p.search } }, { user: { fullName: { contains: p.search } } }, { user: { email: { contains: p.search } } }, { branch: { name: { contains: p.search } } }] } : {}),
+  };
+  const [rows, total] = await Promise.all([
+    req.tenantDb.employeeProfile.findMany({
+      where,
+      include: {
+        user: { select: { id: true, fullName: true, email: true, phone: true, avatarUrl: true } },
+        branch: { select: { id: true, name: true, branchCode: true } },
+        subBranch: { select: { id: true, name: true, subBranchCode: true } },
+        department: { select: { id: true, name: true } },
+        designation: { select: { id: true, title: true } },
+        shift: true,
+      },
+      orderBy: { createdAt: "desc" },
+      skip: p.skip,
+      take: p.take,
+    }),
+    req.tenantDb.employeeProfile.count({ where }),
+  ]);
+  return sendPaginated(res, rows, total, p);
 });
 
 export const createEmployees = asyncHandler(async (req, res) => {
@@ -254,20 +264,18 @@ export const punchAttendance = asyncHandler(async (req, res) => {
 });
 
 export const listAttendanceDaily = asyncHandler(async (req, res) => {
+  const p = parsePagination(req, { defaultLimit: 15 });
   const emp = await req.tenantDb.employeeProfile.findUnique({ where: { userId: req.user!.sub } });
   const isAdmin = req.user!.isSuperAdmin || ["super-admin", "admin", "hr-manager"].includes(req.user!.activeRoleSlug);
   const branchWhere = isAdmin ? await buildBranchScopeWhere(req) : {};
-  return sendSuccess(res, await req.tenantDb.dailyAttendance.findMany({
-    where: isAdmin
-      ? {
-          ...(req.query.employeeId ? { employeeId: String(req.query.employeeId) } : {}),
-          ...(Object.keys(branchWhere).length > 0 ? { employee: { ...branchWhere } } : {}),
-        }
-      : { employeeId: emp?.id ?? "none" },
-    include: { employee: { include: { user: { select: { fullName: true } } } } },
-    orderBy: { attendanceDate: "desc" },
-    take: 100,
-  }));
+  const where = isAdmin
+    ? { ...(req.query.employeeId ? { employeeId: String(req.query.employeeId) } : {}), ...(Object.keys(branchWhere).length > 0 ? { employee: { ...branchWhere } } : {}) }
+    : { employeeId: emp?.id ?? "none" };
+  const [rows, total] = await Promise.all([
+    req.tenantDb.dailyAttendance.findMany({ where, include: { employee: { include: { user: { select: { fullName: true } } } } }, orderBy: { attendanceDate: "desc" }, skip: p.skip, take: p.take }),
+    req.tenantDb.dailyAttendance.count({ where }),
+  ]);
+  return sendPaginated(res, rows, total, p);
 });
 
 // --- Leaves ---
@@ -284,14 +292,15 @@ export const updateEmployees = asyncHandler(async (req, res) => {
 });
 
 export const listAttendanceRegularizations = asyncHandler(async (req, res) => {
+  const p = parsePagination(req, { defaultLimit: 15 });
   const isAdmin = req.user!.isSuperAdmin || ["super-admin", "admin", "hr-manager"].includes(req.user!.activeRoleSlug);
   const emp = await req.tenantDb.employeeProfile.findUnique({ where: { userId: req.user!.sub } });
-  return sendSuccess(res, await req.tenantDb.attendanceRegularization.findMany({
-    where: isAdmin ? {} : { employeeId: emp?.id ?? "none" },
-    include: { employee: { include: { user: { select: { fullName: true } } } }, reviewedBy: { select: { fullName: true } } },
-    orderBy: { createdAt: "desc" },
-    take: 100,
-  }));
+  const where = isAdmin ? {} : { employeeId: emp?.id ?? "none" };
+  const [rows, total] = await Promise.all([
+    req.tenantDb.attendanceRegularization.findMany({ where, include: { employee: { include: { user: { select: { fullName: true } } } }, reviewedBy: { select: { fullName: true } } }, orderBy: { createdAt: "desc" }, skip: p.skip, take: p.take }),
+    req.tenantDb.attendanceRegularization.count({ where }),
+  ]);
+  return sendPaginated(res, rows, total, p);
 });
 
 export const regularizeAttendance = asyncHandler(async (req, res) => {
@@ -326,45 +335,39 @@ export const reviewAttendanceRegularize = asyncHandler(async (req, res) => {
 export const listLeaveTypes = asyncHandler(async (req, res) => sendSuccess(res, await req.tenantDb.leaveTypeMaster.findMany()));
 
 export const listLeaves = asyncHandler(async (req, res) => {
+  const p = parsePagination(req, { defaultLimit: 15 });
   const emp = await req.tenantDb.employeeProfile.findUnique({ where: { userId: req.user!.sub } });
   const isAdmin = req.user!.isSuperAdmin || ["super-admin", "admin", "hr-manager"].includes(req.user!.activeRoleSlug);
-  return sendSuccess(res, await req.tenantDb.leaveRequest.findMany({
-    where: isAdmin ? {} : { employeeId: emp?.id ?? "none" },
-    include: { employee: { include: { user: { select: { fullName: true } } } }, leaveType: true },
-    orderBy: { createdAt: "desc" },
-  }));
+  const where = isAdmin ? {} : { employeeId: emp?.id ?? "none" };
+  const [rows, total] = await Promise.all([
+    req.tenantDb.leaveRequest.findMany({ where, include: { employee: { include: { user: { select: { fullName: true } } } }, leaveType: true }, orderBy: { createdAt: "desc" }, skip: p.skip, take: p.take }),
+    req.tenantDb.leaveRequest.count({ where }),
+  ]);
+  return sendPaginated(res, rows, total, p);
 });
 
 export const listPayrollRuns = asyncHandler(async (req, res) => {
-  const [runs, settings] = await Promise.all([
+  const p = parsePagination(req, { defaultLimit: 15 });
+  const [runs, total, settings] = await Promise.all([
     req.tenantDb.payrollRun.findMany({
       include: {
         branch: { select: { name: true } },
         _count: { select: { payslips: true } },
-        payslips: {
-          select: {
-            employee: { select: { kycStatus: true, employeeCode: true, user: { select: { fullName: true } } } },
-          },
-        },
+        payslips: { select: { employee: { select: { kycStatus: true, employeeCode: true, user: { select: { fullName: true } } } } } },
       },
       orderBy: [{ year: "desc" }, { month: "desc" }],
+      skip: p.skip,
+      take: p.take,
     }),
+    req.tenantDb.payrollRun.count(),
     req.tenantDb.companyGeneralSetting.findFirst({ select: { kycPayoutPolicy: true } }),
   ]);
-
   const enriched = runs.map((r) => {
-    const unverified = r.payslips
-      .filter((p) => p.employee.kycStatus !== "VERIFIED")
-      .map((p) => `${p.employee.user.fullName} (${p.employee.employeeCode})`);
+    const unverified = r.payslips.filter((ps) => ps.employee.kycStatus !== "VERIFIED").map((ps) => `${ps.employee.user.fullName} (${ps.employee.employeeCode})`);
     const { payslips: _drop, ...rest } = r;
-    return {
-      ...rest,
-      kycPayoutPolicy: settings?.kycPayoutPolicy ?? "HARD_BLOCK",
-      unverifiedKycCount: unverified.length,
-      unverifiedEmployees: unverified,
-    };
+    return { ...rest, kycPayoutPolicy: settings?.kycPayoutPolicy ?? "HARD_BLOCK", unverifiedKycCount: unverified.length, unverifiedEmployees: unverified };
   });
-  return sendSuccess(res, enriched);
+  return sendPaginated(res, enriched, total, p);
 });
 
 export const applyLeaves = asyncHandler(async (req, res) => {
@@ -401,28 +404,31 @@ export const createSalaryStructures = asyncHandler(async (req, res) => {
 });
 
 export const listAdvances = asyncHandler(async (req, res) => {
+  const p = parsePagination(req, { defaultLimit: 15 });
   const isAdmin = req.user!.isSuperAdmin || ["super-admin", "admin", "hr-manager"].includes(req.user!.activeRoleSlug);
   const emp = await req.tenantDb.employeeProfile.findUnique({ where: { userId: req.user!.sub } });
-  return sendSuccess(res, await req.tenantDb.employeeAdvanceLoan.findMany({
-    where: isAdmin ? {} : { employeeId: emp?.id ?? "none" },
-    include: { employee: { include: { user: { select: { fullName: true } } } } },
-    orderBy: { issuedDate: "desc" },
-  }));
+  const where = isAdmin ? {} : { employeeId: emp?.id ?? "none" };
+  const [rows, total] = await Promise.all([
+    req.tenantDb.employeeAdvanceLoan.findMany({ where, include: { employee: { include: { user: { select: { fullName: true } } } } }, orderBy: { issuedDate: "desc" }, skip: p.skip, take: p.take }),
+    req.tenantDb.employeeAdvanceLoan.count({ where }),
+  ]);
+  return sendPaginated(res, rows, total, p);
 });
 
 export const getPayrollRunsPayslips = asyncHandler(async (req, res) => {
-  return sendSuccess(res, await req.tenantDb.payslip.findMany({
-    where: { payrollRunId: req.params.id },
-    include: {
-      employee: {
-        select: {
-          id: true, employeeCode: true, kycStatus: true, bankVerified: true,
-          user: { select: { id: true, fullName: true, email: true, emailVerifiedAt: true, phoneVerifiedAt: true } },
-        },
-      },
-    },
-    orderBy: { payslipNo: "asc" },
-  }));
+  const p = parsePagination(req, { defaultLimit: 20 });
+  const where = { payrollRunId: req.params.id };
+  const [rows, total] = await Promise.all([
+    req.tenantDb.payslip.findMany({
+      where,
+      include: { employee: { select: { id: true, employeeCode: true, kycStatus: true, bankVerified: true, user: { select: { id: true, fullName: true, email: true, emailVerifiedAt: true, phoneVerifiedAt: true } } } } },
+      orderBy: { payslipNo: "asc" },
+      skip: p.skip,
+      take: p.take,
+    }),
+    req.tenantDb.payslip.count({ where }),
+  ]);
+  return sendPaginated(res, rows, total, p);
 });
 
 export const createAdvances = asyncHandler(async (req, res) => {

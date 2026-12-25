@@ -37,6 +37,8 @@ router.patch("/invoices/:id", requireAdminOrSuperAdmin, validateBody(z.object({
   quotationId: z.string().uuid().optional().nullable(),
   legalRecordId: z.string().uuid().optional().nullable(),
   dueDate: z.string().optional(),
+  showDueDate: z.boolean().optional(),
+  sendImmediately: z.boolean().optional(),
   discountType: z.nativeEnum(DiscountType).optional(),
   discountValue: z.coerce.number().min(0).optional(),
   notes: z.string().optional().nullable(),
@@ -85,17 +87,32 @@ router.post("/receipts/:id/reverse", requireSuperAdmin, validateBody(z.object({
   reason: z.string().min(3),
 })), billingController.createReceiptsReverse);
 
-router.get("/receipts", billingController.listReceipts);
+router.get("/receipts", requirePermission("ACCOUNTS", "canView", { allowClientPortal: true }), billingController.listReceipts);
 
-router.post("/invoices", requireAdminOrSuperAdmin, validateBody(z.object({
+router.post("/invoices", requirePermission("INVOICES", "canCreate"), validateBody(z.object({
   sourceType: z.nativeEnum(InvoiceSourceType).default(InvoiceSourceType.DIRECT),
   billingType: z.nativeEnum(BillingTaxType),
   branchId: z.string().uuid(),
   subBranchId: z.string().uuid().optional().nullable(),
   billingProfileId: z.string().uuid(),
-  clientId: z.string().uuid(),
+  clientId: z.string().uuid().optional().nullable(),
+  instantClient: z.object({
+    companyName: z.string().min(2),
+    primaryContact: z.string().min(1),
+    phone: z.string().min(6),
+    whatsappPhone: z.string().optional().nullable(),
+    email: z.string().email().optional().nullable(),
+    dateOfBirth: z.string().optional().nullable(),
+    gstin: z.string().optional().nullable(),
+    billingAddress: z.string().optional().nullable(),
+    city: z.string().optional().nullable(),
+    state: z.string().optional().nullable(),
+    stateCode: z.string().optional().nullable(),
+    pincode: z.string().optional().nullable(),
+  }).optional().nullable(),
   engagementId: z.string().uuid().optional().nullable(),
   projectId: z.string().uuid().optional().nullable(),
+  projectAddonId: z.string().uuid().optional().nullable(),
   quotationId: z.string().uuid().optional().nullable(),
   legalRecordId: z.string().uuid().optional().nullable(),
   legalRenewalId: z.string().uuid().optional().nullable(),
@@ -112,6 +129,8 @@ router.post("/invoices", requireAdminOrSuperAdmin, validateBody(z.object({
     notes: z.string().optional(),
   })).optional(),
   dueDate: z.string(),
+  showDueDate: z.boolean().default(true),
+  sendImmediately: z.boolean().default(false),
   discountType: z.nativeEnum(DiscountType).default(DiscountType.FLAT),
   discountValue: z.coerce.number().min(0).default(0),
   notes: z.string().optional(),
@@ -163,10 +182,10 @@ router.post("/receipts", requireAdminOrSuperAdmin, validateBody(z.object({
   notes: z.string().optional(),
 })), billingController.createReceipts);
 
-// --- Financial Accounts & Ledger ---
-router.get("/accounts", requireAdminOrSuperAdmin, billingController.listAccounts);
+// --- Financial Accounts & Ledger (ACCOUNTS permission — separate from EXPENSES) ---
+router.get("/accounts", requirePermission("ACCOUNTS", "canView"), billingController.listAccounts);
 
-router.post("/accounts", requireAdminOrSuperAdmin, validateBody(z.object({
+router.post("/accounts", requirePermission("ACCOUNTS", "canCreate"), validateBody(z.object({
   branchId: z.string().uuid(),
   subBranchId: z.string().uuid().optional().nullable(),
   accountName: z.string().min(2),
@@ -186,7 +205,7 @@ router.post("/expense-categories", validateBody(z.object({
   isPersonal: z.boolean().default(false),
 })), billingController.createExpenseCategories);
 
-router.get("/expenses", requireAdminOrSuperAdmin, billingController.listExpenses);
+router.get("/expenses", requirePermission("EXPENSES", "canView"), billingController.listExpenses);
 
 router.post("/expenses", requirePermission("EXPENSES", "canCreate"), expenseBillUploader.single("billFile"), billingController.createExpenses);
 
@@ -200,6 +219,6 @@ router.patch("/expenses/:id", requirePermission("EXPENSES", "canEdit"), validate
   notes: z.string().optional().nullable(),
 })), billingController.updateExpenses);
 
-router.delete("/expenses/:id", requireAdminOrSuperAdmin, billingController.deleteExpenses);
+router.delete("/expenses/:id", requirePermission("EXPENSES", "canDelete"), billingController.deleteExpenses);
 
 export default router;

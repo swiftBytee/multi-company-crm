@@ -1,7 +1,8 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/common/utility/apiClient";
+import { normalizePaginationMeta, type PaginatedResult } from "@/common/constants/types";
 import type { DomainServerMeta } from "@/features/projects/hooks/useProjects";
 
 export interface DeliverableProofFile {
@@ -161,10 +162,29 @@ export interface MyDeliverableRecord extends CycleDeliverableItem {
   };
 }
 
+export interface EngagementsSummaryMeta {
+  allCount: number;
+  dmCount: number;
+  retainerCount: number;
+}
+
 export function useEngagements(financialYear?: string) {
   return useQuery({
-    queryKey: ["erp-engagements", financialYear],
-    queryFn: async () => (await apiClient.get<EngagementRecord[]>("/api/engagements", { financialYear: financialYear && financialYear !== "ALL" ? financialYear : undefined })).data,
+    queryKey: ["erp-engagements", "all", financialYear],
+    queryFn: async () => (await apiClient.get<EngagementRecord[]>("/api/engagements", { all: "true", financialYear: financialYear && financialYear !== "ALL" ? financialYear : undefined })).data,
+  });
+}
+
+export function usePaginatedEngagements(params: Record<string, unknown>) {
+  return useQuery({
+    queryKey: ["erp-engagements", "paginated", params],
+    placeholderData: keepPreviousData,
+    queryFn: async (): Promise<PaginatedResult<EngagementRecord, EngagementsSummaryMeta>> => {
+      const res = await apiClient.get<EngagementRecord[]>("/api/engagements", params);
+      const items = res.data ?? [];
+      const meta = normalizePaginationMeta(res.meta, items.length, Number(params.page || 1), Number(params.limit || 15));
+      return { items, meta: meta as PaginatedResult<EngagementRecord, EngagementsSummaryMeta>["meta"] };
+    },
   });
 }
 
@@ -178,8 +198,20 @@ export function useEngagementById(id: string | null) {
 
 export function useMyDeliverables() {
   return useQuery({
-    queryKey: ["erp-my-deliverables"],
-    queryFn: async () => (await apiClient.get<MyDeliverableRecord[]>("/api/engagements/my-deliverables")).data,
+    queryKey: ["erp-my-deliverables", "all"],
+    queryFn: async () => (await apiClient.get<MyDeliverableRecord[]>("/api/engagements/my-deliverables", { all: "true" })).data,
+  });
+}
+
+export function usePaginatedMyDeliverables(params: Record<string, unknown>) {
+  return useQuery({
+    queryKey: ["erp-my-deliverables", "paginated", params],
+    placeholderData: keepPreviousData,
+    queryFn: async (): Promise<PaginatedResult<MyDeliverableRecord>> => {
+      const res = await apiClient.get<MyDeliverableRecord[]>("/api/engagements/my-deliverables", params);
+      const items = res.data ?? [];
+      return { items, meta: normalizePaginationMeta(res.meta, items.length, Number(params.page || 1), Number(params.limit || 15)) };
+    },
   });
 }
 

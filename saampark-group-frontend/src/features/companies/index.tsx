@@ -57,7 +57,7 @@ export function CompaniesIndex() {
         targetDomain: row.primaryDomain,
       });
       if (res.redirectUrl) {
-        window.open(res.redirectUrl, "_blank", "noopener,noreferrer");
+        window.location.href = res.redirectUrl;
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "SSO launch failed");

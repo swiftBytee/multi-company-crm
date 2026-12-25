@@ -9,6 +9,9 @@ import { Label } from "@/common/components/ui/label";
 import { toast } from "sonner";
 import { apiClient } from "@/common/utility/apiClient";
 import { Tabs } from "@/common/components/Tabs";
+import { PaginationBar } from "@/common/components/PaginationBar";
+import { useServerTableState } from "@/common/hooks/useServerTableState";
+import { usePaginatedApi } from "@/common/hooks/usePaginatedApi";
 import { AppPopup } from "@/common/components/AppPopup";
 import { StatusBadge } from "@/common/components/StatusBadge";
 import { Badge } from "@/common/components/ui/badge";
@@ -44,9 +47,11 @@ export function FieldTrackingIndex() {
   const [checkOutId, setCheckOutId] = useState<string | null>(null);
   const [vOutcome, setVOutcome] = useState("QUOTATION_REQUESTED");
   const [vRemarks, setVRemarks] = useState("");
+  const sessTbl = useServerTableState({ defaultLimit: 15 });
+  const visTbl = useServerTableState({ defaultLimit: 15 });
   const { data: leads = [] } = useQuery({
-    queryKey: ["erp-leads", {}],
-    queryFn: async () => (await apiClient.get<Array<{ id: string; leadCode: string; businessName: string }>>("/api/crm/leads")).data,
+    queryKey: ["erp-leads", "all"],
+    queryFn: async () => (await apiClient.get<Array<{ id: string; leadCode: string; businessName: string }>>("/api/crm/leads", { all: "true" })).data,
   });
   const checkInMut = useMutation({
     mutationFn: async () => {
@@ -68,8 +73,10 @@ export function FieldTrackingIndex() {
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["field-visits"] }); setCheckOutId(null); setVRemarks(""); toast.success("Visit checked out & Lead STORE_VISIT logged!"); },
   });
 
-  const { data: sessions = [] } = useQuery({ queryKey: ["field-sessions"], queryFn: async () => (await apiClient.get<SessionRow[]>("/api/field-tracking/sessions")).data });
-  const { data: visits = [] } = useQuery({ queryKey: ["field-visits"], queryFn: async () => (await apiClient.get<VisitRow[]>("/api/field-tracking/visits")).data });
+  const { data: sessRes, isFetching: fetchingSess } = usePaginatedApi<SessionRow>(["field-sessions"], "/api/field-tracking/sessions", sessTbl.queryParams);
+  const { data: visRes, isFetching: fetchingVis } = usePaginatedApi<VisitRow>(["field-visits"], "/api/field-tracking/visits", visTbl.queryParams);
+  const sessions = sessRes?.items ?? [];
+  const visits = visRes?.items ?? [];
   const { data: routeData } = useQuery({
     queryKey: ["field-route", routeId], enabled: Boolean(routeId),
     queryFn: async () => (await apiClient.get<RouteDetail>(`/api/field-tracking/sessions/${routeId}/route`)).data,
@@ -114,7 +121,7 @@ export function FieldTrackingIndex() {
         </div>
       </div>
 
-      <Tabs activeTab={tab} onChange={setTab} tabs={[{ id: "sessions", label: `Field Shifts (${sessions.length})` }, { id: "visits", label: `Client Visits (${visits.length})` }]} />
+      <Tabs activeTab={tab} onChange={setTab} tabs={[{ id: "sessions", label: `Field Shifts (${sessRes?.meta.total ?? sessions.length})` }, { id: "visits", label: `Client Visits (${visRes?.meta.total ?? visits.length})` }]} />
 
       {tab === "sessions" && (
         <div className="card-3d overflow-x-auto">
@@ -140,6 +147,9 @@ export function FieldTrackingIndex() {
           </table>
         </div>
       )}
+      {tab === "sessions" && (
+        <PaginationBar page={sessTbl.page} limit={sessTbl.limit} total={sessRes?.meta.total ?? sessions.length} totalPages={sessRes?.meta.totalPages} isFetching={fetchingSess} onPageChange={sessTbl.setPage} onLimitChange={sessTbl.setLimit} />
+      )}
 
       {tab === "visits" && (
         <div className="card-3d overflow-x-auto">
@@ -163,6 +173,9 @@ export function FieldTrackingIndex() {
             </tbody>
           </table>
         </div>
+      )}
+      {tab === "visits" && (
+        <PaginationBar page={visTbl.page} limit={visTbl.limit} total={visRes?.meta.total ?? visits.length} totalPages={visRes?.meta.totalPages} isFetching={fetchingVis} onPageChange={visTbl.setPage} onLimitChange={visTbl.setLimit} />
       )}
 
       <AppPopup visible={Boolean(routeId)} onClose={() => setRouteId(null)} title="Interactive Route Map & GPS Playback" size="xl">

@@ -1,3 +1,4 @@
+import { formatDateTimeDMY } from "@/common/utility/dateFormat";
 "use client";
 
 import * as React from "react";
@@ -17,7 +18,7 @@ export function AuditLogsIndex() {
         header: "Timestamp",
         cell: ({ row }) => (
           <span className="text-[11px] font-mono text-muted-foreground whitespace-nowrap">
-            {new Date(row.original.createdAt).toLocaleString()}
+            {formatDateTimeDMY(row.original.createdAt)}
           </span>
         ),
       },

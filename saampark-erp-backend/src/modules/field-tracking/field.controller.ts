@@ -1,6 +1,7 @@
 import { FieldSessionStatus, LeadStatus, VisitPurpose, VisitStatus } from "@prisma/client";
 import { asyncHandler } from "../../shared/asyncHandler";
 import { sendSuccess } from "../../shared/response";
+import { parsePagination, sendPaginated } from "../../shared/pagination";
 import { AppError } from "../../shared/errors";
 import { calculateRouteDistanceKm, haversineDistanceMeters } from "../../shared/geo";
 import { nextDocumentNumber, round2 } from "../../shared/finance";
@@ -8,25 +9,27 @@ import { getFinancialYear, startOfDayUtc } from "../../shared/date";
 import { toPublicUploadUrl } from "../../shared/middleware/upload";
 
 export const listSessions = asyncHandler(async (req, res) => {
+  const p = parsePagination(req, { defaultLimit: 15 });
   const isAdmin = req.user!.isSuperAdmin || ["super-admin", "admin"].includes(req.user!.activeRoleSlug);
   const emp = await req.tenantDb.employeeProfile.findUnique({ where: { userId: req.user!.sub } });
-  return sendSuccess(res, await req.tenantDb.fieldShiftSession.findMany({
-    where: isAdmin ? {} : { employeeId: emp?.id ?? "none" },
-    include: { employee: { include: { user: { select: { fullName: true } } } }, _count: { select: { routePings: true, visits: true } } },
-    orderBy: { startedAt: "desc" },
-    take: 100,
-  }));
+  const where = isAdmin ? {} : { employeeId: emp?.id ?? "none" };
+  const [rows, total] = await Promise.all([
+    req.tenantDb.fieldShiftSession.findMany({ where, include: { employee: { include: { user: { select: { fullName: true } } } }, _count: { select: { routePings: true, visits: true } } }, orderBy: { startedAt: "desc" }, skip: p.skip, take: p.take }),
+    req.tenantDb.fieldShiftSession.count({ where }),
+  ]);
+  return sendPaginated(res, rows, total, p);
 });
 
 export const listVisits = asyncHandler(async (req, res) => {
+  const p = parsePagination(req, { defaultLimit: 15 });
   const isAdmin = req.user!.isSuperAdmin || ["super-admin", "admin"].includes(req.user!.activeRoleSlug);
   const emp = await req.tenantDb.employeeProfile.findUnique({ where: { userId: req.user!.sub } });
-  return sendSuccess(res, await req.tenantDb.clientVisit.findMany({
-    where: isAdmin ? {} : { employeeId: emp?.id ?? "none" },
-    include: { employee: { include: { user: { select: { fullName: true } } } }, lead: { select: { businessName: true } }, client: { select: { companyName: true } } },
-    orderBy: { createdAt: "desc" },
-    take: 100,
-  }));
+  const where = isAdmin ? {} : { employeeId: emp?.id ?? "none" };
+  const [rows, total] = await Promise.all([
+    req.tenantDb.clientVisit.findMany({ where, include: { employee: { include: { user: { select: { fullName: true } } } }, lead: { select: { businessName: true } }, client: { select: { companyName: true } } }, orderBy: { createdAt: "desc" }, skip: p.skip, take: p.take }),
+    req.tenantDb.clientVisit.count({ where }),
+  ]);
+  return sendPaginated(res, rows, total, p);
 });
 
 export const startSessions = asyncHandler(async (req, res) => {

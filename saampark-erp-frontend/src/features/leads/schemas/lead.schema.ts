@@ -31,6 +31,8 @@ export const leadSchema = z.object({
   reminderDate: z.string().optional(),
   reminderTime: z.string().optional(),
   reminderNotes: z.string().optional(),
+  isExistingCustomer: z.boolean().optional(),
+  existingClientId: z.string().optional().nullable(),
 });
 
 export type LeadFormValues = z.infer<typeof leadSchema>;
@@ -81,6 +83,9 @@ export interface LeadRecord {
   reminderNotes: string | null;
   isLocked: boolean;
   lockedReason: string | null;
+  isExistingCustomer?: boolean;
+  existingClientId?: string | null;
+  existingClient?: { id: string; clientCode: string; companyName: string } | null;
   convertedClientId: string | null;
   telecaller?: { id: string; fullName: string; avatarUrl?: string | null } | null;
   owner?: { id: string; fullName: string; avatarUrl?: string | null } | null;

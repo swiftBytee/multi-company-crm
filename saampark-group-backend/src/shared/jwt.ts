@@ -6,12 +6,12 @@ export interface GroupTokenPayload {
   email: string;
   fullName: string;
   isSuperAdmin: boolean;
-  purpose: "CONTROL_PLANE" | "TENANT_SELECTOR";
+  purpose: "CONTROL_PLANE" | "TENANT_SELECTOR" | "GROUP_HANDOFF";
 }
 
-export function signGroupToken(payload: GroupTokenPayload): string {
+export function signGroupToken(payload: GroupTokenPayload, expiresIn?: SignOptions["expiresIn"]): string {
   return jwt.sign(payload, env.GROUP_JWT_SECRET, {
-    expiresIn: env.GROUP_JWT_EXPIRES_IN as SignOptions["expiresIn"],
+    expiresIn: (expiresIn ?? env.GROUP_JWT_EXPIRES_IN) as SignOptions["expiresIn"],
   });
 }
 

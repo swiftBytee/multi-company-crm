@@ -2,6 +2,7 @@ import { EmailPurpose, PrismaClient, ReminderChannel, ReminderStatus, ReminderTr
 import { dispatchTenantEmail } from "../../shared/mailer";
 import { dispatchMultiChannelMessage } from "../../shared/comms";
 import { daysBetweenUtc } from "../../shared/date";
+import { sendWhatsappPanelMessage, syncWhatsappContactWithTags } from "../whatsapp/whatsappPanelSync.service";
 
 export async function upsertReminderTracker(
   db: PrismaClient,
@@ -62,9 +63,11 @@ export async function upsertReminderTracker(
 export async function syncInvoiceReminders(db: PrismaClient, invoiceId: string) {
   const inv = await db.invoice.findUnique({
     where: { id: invoiceId },
-    include: { client: { select: { companyName: true } } },
+    include: { client: { select: { companyName: true, primaryContact: true, email: true, phone: true, whatsappPhone: true } } },
   });
   if (!inv) return;
+
+  const clientPhone = inv.client.whatsappPhone || inv.client.phone;
 
   // Cancel / complete reminders if invoice is cancelled or fully paid
   if (inv.deletedAt || inv.status === "CANCELLED" || Number(inv.balanceDue) <= 0.01) {
@@ -78,7 +81,31 @@ export async function syncInvoiceReminders(db: PrismaClient, invoiceId: string) 
       },
       data: { status: inv.status === "CANCELLED" ? ReminderStatus.EXPIRED : ReminderStatus.COMPLETED },
     });
+    if (clientPhone) {
+      void syncWhatsappContactWithTags({
+        phone: clientPhone,
+        name: inv.client.primaryContact || inv.client.companyName,
+        email: inv.client.email,
+        company: inv.client.companyName,
+        addTags: [{ name: "Client", color: "#10b981" }],
+        removeTagNamesOrPrefixes: ["Invoice Due"],
+      });
+    }
     return;
+  }
+
+  if (clientPhone) {
+    void syncWhatsappContactWithTags({
+      phone: clientPhone,
+      name: inv.client.primaryContact || inv.client.companyName,
+      email: inv.client.email,
+      company: inv.client.companyName,
+      addTags: [
+        { name: "Client", color: "#10b981" },
+        { name: "Invoice Due", color: "#f59e0b" },
+      ],
+      removeTagNamesOrPrefixes: ["Lead: "],
+    });
   }
 
   const splits = Array.isArray(inv.paymentScheduleJson)
@@ -112,7 +139,7 @@ export async function syncInvoiceReminders(db: PrismaClient, invoiceId: string) 
             subBranchId: inv.subBranchId,
             title: `EMI Due: ${inv.invoiceNo} — ${sp.label} (₹${rem.toFixed(0)}) • ${inv.client.companyName}`,
             targetDate: dueDt,
-            channels: [ReminderChannel.EMAIL, ReminderChannel.IN_APP],
+            channels: [ReminderChannel.EMAIL, ReminderChannel.WHATSAPP, ReminderChannel.IN_APP],
             scheduleOffsets: [5, 2, 0],
             overdueRepeatDays: 3,
           });
@@ -128,7 +155,7 @@ export async function syncInvoiceReminders(db: PrismaClient, invoiceId: string) 
       subBranchId: inv.subBranchId,
       title: `Invoice Due: ${inv.invoiceNo} (₹${Number(inv.balanceDue).toFixed(0)}) • ${inv.client.companyName}`,
       targetDate: inv.dueDate,
-      channels: [ReminderChannel.EMAIL, ReminderChannel.IN_APP],
+      channels: [ReminderChannel.EMAIL, ReminderChannel.WHATSAPP, ReminderChannel.IN_APP],
       scheduleOffsets: [5, 2, 0],
       overdueRepeatDays: 3,
     });
@@ -199,7 +226,7 @@ export async function syncEngagementReminders(db: PrismaClient, engagementId: st
         subBranchId: eng.subBranchId,
         title: `Plan Expiring Soon: ${eng.service.name} (${eng.engagementCode}) • ${eng.client.companyName}`,
         targetDate: eng.serviceEndDate,
-        channels: [ReminderChannel.EMAIL, ReminderChannel.IN_APP],
+        channels: [ReminderChannel.EMAIL, ReminderChannel.WHATSAPP, ReminderChannel.IN_APP],
         scheduleOffsets: [30, 15, 7, 3, 1, 0],
         overdueRepeatDays: 7,
       });
@@ -223,7 +250,7 @@ export async function syncEngagementReminders(db: PrismaClient, engagementId: st
         subBranchId: eng.subBranchId,
         title: `Monthly EMI Due: ${eng.engagementCode} — ${ins.label} (₹${rem.toFixed(0)}) • ${eng.client.companyName}`,
         targetDate: ins.dueDate,
-        channels: [ReminderChannel.EMAIL, ReminderChannel.IN_APP],
+        channels: [ReminderChannel.EMAIL, ReminderChannel.WHATSAPP, ReminderChannel.IN_APP],
         scheduleOffsets: [5, 2, 0],
         overdueRepeatDays: 3,
       });
@@ -281,6 +308,25 @@ export async function recordAndSendReminder(
     status = mail.sent ? "SENT" : "FAILED";
     errorMsg = mail.error ?? null;
     linkedEmailLogId = mail.logId;
+  } else if (params.channel === ReminderChannel.WHATSAPP) {
+    const plain = params.htmlBody.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+    const formatted = [
+      `*SAAMPARK BILLING • REMINDER*`,
+      `────────────────────`,
+      `*${params.subject}*`,
+      ``,
+      plain,
+      ``,
+      `────────────────────`,
+      `_Saampark Technology & Research Pvt. Ltd._`,
+    ].join("\n");
+    const ok = await sendWhatsappPanelMessage(db, {
+      phone: params.recipientAddress,
+      text: formatted,
+      branchId: tracker.branchId,
+    });
+    status = ok ? "SENT" : "FAILED";
+    if (!ok) errorMsg = "WhatsApp delivery failed or 24h window closed";
   }
 
   const attemptNumber = tracker.totalSentCount + tracker.failedCount + 1;

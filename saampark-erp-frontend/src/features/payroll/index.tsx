@@ -9,6 +9,9 @@ import { apiClient } from "@/common/utility/apiClient";
 import { AppPopup } from "@/common/components/AppPopup";
 import { SearchableSelect } from "@/common/components/SearchableSelect";
 import { StatusBadge } from "@/common/components/StatusBadge";
+import { PaginationBar } from "@/common/components/PaginationBar";
+import { useServerTableState } from "@/common/hooks/useServerTableState";
+import { usePaginatedApi } from "@/common/hooks/usePaginatedApi";
 import { TableRowsSkeleton } from "@/common/components/Skeleton";
 import { Button } from "@/common/components/ui/button";
 import { Input } from "@/common/components/ui/input";
@@ -57,19 +60,13 @@ export function PayrollIndex() {
   const [pt, setPt] = useState(150);
   const [slipRunId, setSlipRunId] = useState<string | null>(null);
 
-  const { data: runs = [], isLoading: loadingRuns } = useQuery({
-    queryKey: ["hr-payroll-runs"],
-    queryFn: async () => (await apiClient.get<PayrollRunRow[]>("/api/hr/payroll/runs")).data,
-  });
-  const { data: employees = [] } = useQuery({
-    queryKey: ["hr-employees"],
-    queryFn: async () => (await apiClient.get<Array<{ id: string; employeeCode: string; employeeCategory: string; user: { fullName: string } }>>("/api/hr/employees")).data,
-  });
-  const { data: payslips = [], isLoading: loadingSlips } = useQuery({
-    queryKey: ["hr-payslips", slipRunId],
-    enabled: Boolean(slipRunId),
-    queryFn: async () => (await apiClient.get<PayslipRow[]>(`/api/hr/payroll/runs/${slipRunId}/payslips`)).data,
-  });
+  const runsTbl = useServerTableState({ defaultLimit: 15 });
+  const slipsTbl = useServerTableState({ defaultLimit: 20 });
+  const { data: runsRes, isLoading: loadingRuns, isFetching: fetchingRuns } = usePaginatedApi<PayrollRunRow>(["hr-payroll-runs"], "/api/hr/payroll/runs", runsTbl.queryParams);
+  const runs = runsRes?.items ?? [];
+  const { data: employees = [] } = useQuery({ queryKey: ["hr-employees", "all"], queryFn: async () => (await apiClient.get<Array<{ id: string; employeeCode: string; employeeCategory: string; user: { fullName: string } }>>("/api/hr/employees", { all: "true" })).data });
+  const { data: slipsRes, isLoading: loadingSlips, isFetching: fetchingSlips } = usePaginatedApi<PayslipRow>(["hr-payslips", slipRunId], `/api/hr/payroll/runs/${slipRunId}/payslips`, slipsTbl.queryParams, { enabled: Boolean(slipRunId) });
+  const payslips = slipsRes?.items ?? [];
 
   const runMut = useMutation({
     mutationFn: async () => apiClient.post("/api/hr/payroll/run", { month, year, branchId: activeBranchId || null }),
@@ -163,7 +160,7 @@ export function PayrollIndex() {
                   <td className="p-2.5 text-center"><StatusBadge status={r.status} /></td>
                   <td className="p-2.5 text-right">
                     <div className="inline-flex gap-1.5">
-                      <Button size="sm" variant="secondary" onClick={() => setSlipRunId(r.id)}>Payslips</Button>
+                      <Button size="sm" variant="secondary" onClick={() => { setSlipRunId(r.id); slipsTbl.setPage(1); }}>Payslips</Button>
                       {r.status !== "DISBURSED" && (
                         <Button size="sm" variant="success" onClick={() => disburseMut.mutate(r.id)} isLoading={disburseMut.isPending}>
                           <CheckCircle2 size={12} /> Disburse
@@ -177,6 +174,7 @@ export function PayrollIndex() {
           </tbody>
         </table>
       </div>
+      <PaginationBar page={runsTbl.page} limit={runsTbl.limit} total={runsRes?.meta.total ?? runs.length} totalPages={runsRes?.meta.totalPages} isFetching={fetchingRuns} onPageChange={runsTbl.setPage} onLimitChange={runsTbl.setLimit} />
 
       <AppPopup visible={structOpen} onClose={() => setStructOpen(false)} title="Configure Fixed Salary Structure" size="md" footer={<><Button onClick={() => saveStructMut.mutate()} isLoading={saveStructMut.isPending} disabled={!empId}>Save Structure</Button><Button variant="secondary" onClick={() => setStructOpen(false)}>Cancel</Button></>}>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -238,6 +236,7 @@ export function PayrollIndex() {
             </tbody>
           </table>
         </div>
+        <PaginationBar compact page={slipsTbl.page} limit={slipsTbl.limit} total={slipsRes?.meta.total ?? payslips.length} totalPages={slipsRes?.meta.totalPages} isFetching={fetchingSlips} onPageChange={slipsTbl.setPage} onLimitChange={slipsTbl.setLimit} />
       </AppPopup>
     </div>
   );

@@ -1,6 +1,6 @@
 {
   "name": "saampark-erp-frontend",
-  "version": "1.0.0",
+  "version": "4.27.0",
   "private": true,
   "description": "Saampark Multi-Tenant ERP Frontend (Company 1: Saampark Technology & Research PVT LTD)",
   "scripts": {

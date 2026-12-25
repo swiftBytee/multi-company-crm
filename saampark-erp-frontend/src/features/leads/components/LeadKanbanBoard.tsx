@@ -71,9 +71,11 @@ const SPECIAL_HIGHLIGHT_STAGES: Array<{ id: string; label: string; cls: string; 
 
 function fmtShortDate(iso?: string | null): string {
   if (!iso) return "—";
+  const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return `${m[3]}/${m[2]}/${m[1]}`;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return String(iso).slice(0, 10);
-  return d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+  return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`;
 }
 
 function fmtWaLink(phone?: string | null): string {
@@ -84,11 +86,13 @@ function fmtWaLink(phone?: string | null): string {
 
 export function LeadKanbanBoard({
   leads,
+  stageCounts,
   onOpenStage,
   onEdit,
   onDelete,
 }: {
   leads: LeadRecord[];
+  stageCounts?: Record<string, number>;
   onOpenStage: (lead: LeadRecord) => void;
   onEdit: (lead: LeadRecord) => void;
   onDelete: (lead: LeadRecord) => void;
@@ -149,7 +153,7 @@ export function LeadKanbanBoard({
               <div className={`px-3.5 py-2.5 border-b border-border flex items-center justify-between ${col.headerBg}`}>
                 <span className="font-extrabold text-[13px] tracking-tight">{col.label}</span>
                 <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-extrabold font-mono ${col.countBg}`}>
-                  {colLeads.length}
+                  {stageCounts ? (stageCounts[col.id] ?? 0) : colLeads.length}
                 </span>
               </div>
 

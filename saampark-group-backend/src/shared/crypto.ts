@@ -27,6 +27,12 @@ export function generateRandomCode(bytes = 32): string {
   return crypto.randomBytes(bytes).toString("base64url");
 }
 
+export function generateNumericOtp(digits = 6): string {
+  const min = Math.pow(10, digits - 1);
+  const max = Math.pow(10, digits);
+  return crypto.randomInt(min, max).toString();
+}
+
 export function sha256Hex(value: string): string {
   return crypto.createHash("sha256").update(value).digest("hex");
 }

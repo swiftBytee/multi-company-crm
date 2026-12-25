@@ -2,11 +2,12 @@
 
 import * as React from "react";
 import type { ColumnDef } from "@tanstack/react-table";
-import { KeyRound, ShieldPlus } from "lucide-react";
+import { KeyRound, ShieldCheck, ShieldPlus } from "lucide-react";
 import { DataTable } from "@/common/components/DataTable";
 import { RowActions } from "@/common/components/RowActions";
 import { StatusBadge } from "@/common/components/StatusBadge";
 import { Badge } from "@/common/components/ui/badge";
+import { formatDateDMY } from "@/common/utility/dateFormat";
 import type { GlobalUserRecord } from "../schemas/user.schema";
 
 export function UserTable({
@@ -15,12 +16,14 @@ export function UserTable({
   onEdit,
   onResetPassword,
   onManageRoles,
+  onChangeContactOtp,
 }: {
   data: GlobalUserRecord[];
   isLoading: boolean;
   onEdit: (u: GlobalUserRecord) => void;
   onResetPassword: (u: GlobalUserRecord) => void;
   onManageRoles: (u: GlobalUserRecord) => void;
+  onChangeContactOtp: (u: GlobalUserRecord) => void;
 }) {
   const columns = React.useMemo<ColumnDef<GlobalUserRecord>[]>(
     () => [
@@ -29,18 +32,35 @@ export function UserTable({
         header: "User",
         cell: ({ row }) => (
           <div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <span className="font-bold text-foreground">{row.original.fullName}</span>
-              {row.original.isSuperAdmin && <Badge tone="purple">Super Admin</Badge>}
+              {row.original.isSuperAdmin ? (
+                <Badge tone="purple">Super Admin</Badge>
+              ) : row.original.canAccessGroupPanel ? (
+                <Badge tone="amber">Group Panel</Badge>
+              ) : (
+                <Badge tone="slate">Company Only</Badge>
+              )}
             </div>
-            <p className="text-[11px] text-muted-foreground">{row.original.globalUserCode} • {row.original.email}</p>
+            <p className="text-[11px] text-muted-foreground">
+              {row.original.globalUserCode} • {row.original.email}
+            </p>
           </div>
         ),
       },
       {
         accessorKey: "phone",
-        header: "Phone",
-        cell: ({ row }) => <span>{row.original.phone || "—"}</span>,
+        header: "Phone & DOB",
+        cell: ({ row }) => (
+          <div>
+            <p className="font-mono">{row.original.phone || "—"}</p>
+            {row.original.dateOfBirth && (
+              <p className="text-[10.5px] text-muted-foreground font-mono">
+                DOB: {formatDateDMY(row.original.dateOfBirth)}
+              </p>
+            )}
+          </div>
+        ),
       },
       {
         id: "assignments",
@@ -73,6 +93,12 @@ export function UserTable({
             onEdit={() => onEdit(row.original)}
             extraActions={[
               {
+                label: "OTP Contact",
+                title: "Change Email or Mobile with OTP",
+                icon: <ShieldCheck size={14} className="text-emerald-600" />,
+                onClick: () => onChangeContactOtp(row.original),
+              },
+              {
                 label: "Roles",
                 title: "Manage Company & Role Assignments",
                 icon: <ShieldPlus size={14} className="text-blue-600" />,
@@ -89,8 +115,8 @@ export function UserTable({
         ),
       },
     ],
-    [onEdit, onResetPassword, onManageRoles]
+    [onEdit, onResetPassword, onManageRoles, onChangeContactOtp]
   );
 
-  return <DataTable columns={columns} data={data} isLoading={isLoading} searchPlaceholder="Search user, email, code..." />;
+  return <DataTable columns={columns} data={data} isLoading={isLoading} searchPlaceholder="Search user, email, phone, code..." />;
 }

@@ -45,6 +45,7 @@ export interface ClientRecord {
   proprietorName?: string | null;
   dateOfBirth?: string | null;
   hasPrivateLeadsAccess?: boolean;
+  portalEnabled?: boolean;
   phone: string;
   whatsappPhone: string | null;
   email: string | null;

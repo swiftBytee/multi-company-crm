@@ -33,7 +33,7 @@ export function KpiCard({
 
       <div
         className={cn(
-          "w-13 h-13 rounded-sm flex items-center justify-center text-white shrink-0 kpi-plate-3d group-hover:scale-105",
+          "w-13 h-13 rounded-xl flex items-center justify-center text-white shrink-0 kpi-plate-3d group-hover:scale-105",
           colorClass,
           shadowClass
         )}

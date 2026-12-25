@@ -3,7 +3,9 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import type { ColumnDef } from "@tanstack/react-table";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { normalizePaginationMeta } from "@/common/constants/types";
+import { useServerTableState } from "@/common/hooks/useServerTableState";
 import { AlertTriangle, CheckCircle2, Clock, ExternalLink, ShieldCheck, Users } from "lucide-react";
 import { apiClient } from "@/common/utility/apiClient";
 import { AppPopup } from "@/common/components/AppPopup";
@@ -46,11 +48,16 @@ interface KycQueueResponse {
 
 export function KycVerificationQueueIndex() {
   const [inspectUser, setInspectUser] = useState<KycQueueRow | null>(null);
-  const { data, isLoading, refetch } = useQuery({
-    queryKey: ["kyc-review-queue"],
-    queryFn: async () => (await apiClient.get<KycQueueResponse>("/api/kyc/queue")).data,
+  const tbl = useServerTableState({ defaultLimit: 15 });
+  const { data: qRes, isLoading, isFetching, refetch } = useQuery({
+    queryKey: ["kyc-review-queue", tbl.queryParams],
+    placeholderData: keepPreviousData,
+    queryFn: async () => {
+      const res = await apiClient.get<KycQueueResponse>("/api/kyc/queue", tbl.queryParams);
+      return { payload: res.data, meta: normalizePaginationMeta(res.meta, res.data?.rows?.length ?? 0, tbl.page, tbl.limit) };
+    },
   });
-
+  const data = qRes?.payload;
   const rows = data?.rows ?? [];
   const s = data?.summary;
 
@@ -164,6 +171,7 @@ export function KycVerificationQueueIndex() {
         columns={columns}
         data={rows}
         isLoading={isLoading}
+        serverPagination={tbl.bindServerPagination(qRes?.meta, isFetching)}
         onRefresh={() => void refetch()}
         exportFilename="team-kyc-verification.csv"
         quickFilters={[
@@ -171,7 +179,6 @@ export function KycVerificationQueueIndex() {
             id: "kycStatus",
             label: "KYC Statuses",
             options: ["SUBMITTED", "IN_PROGRESS", "REJECTED", "NOT_STARTED", "VERIFIED"].map((v) => ({ value: v, label: v.replaceAll("_", " ") })),
-            predicate: (r, val) => r.kycStatus === val,
           },
         ]}
         searchPlaceholder="Search staff name, emp code, email, PAN, branch..."

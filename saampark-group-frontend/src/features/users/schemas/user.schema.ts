@@ -4,8 +4,10 @@ export const createUserSchema = z.object({
   fullName: z.string().min(2, "Full name is required"),
   email: z.string().email("Valid email required"),
   phone: z.string().optional().nullable(),
-  password: z.string().min(8, "Min 8 characters").optional(),
+  dateOfBirth: z.string().optional().nullable(),
+  password: z.string().optional().refine((v) => !v || v.trim().length >= 8, "Min 8 characters"),
   isSuperAdmin: z.boolean(),
+  canAccessGroupPanel: z.boolean(),
   isActive: z.boolean(),
   companyId: z.string().optional(),
   roleId: z.string().optional(),
@@ -33,8 +35,11 @@ export interface GlobalUserRecord {
   fullName: string;
   email: string;
   phone: string | null;
+  dateOfBirth?: string | null;
   isSuperAdmin: boolean;
+  canAccessGroupPanel?: boolean;
   isActive: boolean;
   lastLoginAt: string | null;
+  createdAt?: string;
   companyRoles: UserAssignment[];
 }

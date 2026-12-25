@@ -20,6 +20,8 @@ import {
 import { toast } from "sonner";
 import { apiClient, resolveUploadUrl } from "@/common/utility/apiClient";
 import { DataTable } from "@/common/components/DataTable";
+import { useServerTableState } from "@/common/hooks/useServerTableState";
+import { usePaginatedApi } from "@/common/hooks/usePaginatedApi";
 import { RowActions } from "@/common/components/RowActions";
 import { AppPopup } from "@/common/components/AppPopup";
 import { MediaRecorderBar } from "@/common/components/MediaRecorderBar";
@@ -170,10 +172,11 @@ export function TicketsIndex() {
   const user = useTenantStore((s) => s.user);
   const isClient = Boolean(user?.linkedClientId);
 
+  const tbl = useServerTableState({ defaultLimit: 15, defaultSortBy: "createdAt" });
   const { data: staffUsers = [] } = useQuery({
-    queryKey: ["rbac-users"],
+    queryKey: ["rbac-users", "all"],
     enabled: !isClient,
-    queryFn: async () => (await apiClient.get<Array<{ id: string; fullName: string; email: string }>>("/api/rbac/users")).data,
+    queryFn: async () => (await apiClient.get<Array<{ id: string; fullName: string; email: string }>>("/api/rbac/users", { all: "true" })).data,
   });
 
   const assignTicketMut = useMutation({
@@ -189,18 +192,16 @@ export function TicketsIndex() {
     onError: (e) => toast.error(e instanceof Error ? e.message : "Reopen failed"),
   });
 
-  const { data: tickets = [], isLoading } = useQuery({
-    queryKey: ["erp-tickets"],
-    queryFn: async () => (await apiClient.get<TicketRow[]>("/api/projects/tickets")).data,
-  });
+  const { data: ticketsRes, isLoading, isFetching } = usePaginatedApi<TicketRow>(["erp-tickets"], "/api/projects/tickets", tbl.queryParams);
+  const tickets = ticketsRes?.items ?? [];
   const { data: clients = [] } = useQuery({
-    queryKey: ["erp-clients", null],
+    queryKey: ["erp-clients", "all"],
     enabled: !isClient,
-    queryFn: async () => (await apiClient.get<Array<{ id: string; companyName: string; clientCode: string }>>("/api/crm/clients")).data,
+    queryFn: async () => (await apiClient.get<Array<{ id: string; companyName: string; clientCode: string }>>("/api/crm/clients", { all: "true" })).data,
   });
   const { data: projects = [] } = useQuery({
-    queryKey: ["erp-projects"],
-    queryFn: async () => (await apiClient.get<Array<{ id: string; projectCode: string; title: string }>>("/api/projects")).data,
+    queryKey: ["erp-projects", "all"],
+    queryFn: async () => (await apiClient.get<Array<{ id: string; projectCode: string; title: string }>>("/api/projects", { all: "true" })).data,
   });
 
   // Create Ticket state
@@ -367,7 +368,7 @@ export function TicketsIndex() {
         <Button size="sm" onClick={() => setCreateOpen(true)}><Plus size={14} /> Raise Ticket</Button>
       </div>
 
-      <DataTable columns={columns} data={tickets} isLoading={isLoading} searchPlaceholder="Search ticket no, subject, client..." />
+      <DataTable columns={columns} data={tickets} isLoading={isLoading} serverPagination={tbl.bindServerPagination(ticketsRes?.meta, isFetching)} quickFilters={[{ id: "status", label: "Statuses", options: ["OPEN", "IN_PROGRESS", "RESOLVED", "CLOSED"].map((s) => ({ value: s, label: s.replaceAll("_", " ") })) }, { id: "priority", label: "Priorities", options: ["URGENT", "HIGH", "MEDIUM", "LOW"].map((p) => ({ value: p, label: p })) }]} searchPlaceholder="Search ticket no, subject, client..." />
 
       {/* Raise Ticket Modal with Image / Audio / Video / Voice Recorder */}
       <AppPopup

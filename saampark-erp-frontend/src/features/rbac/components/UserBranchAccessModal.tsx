@@ -39,7 +39,7 @@ export function UserBranchAccessModal({
   const { data: branches = [] } = useQuery({
     queryKey: ["erp-branches"],
     enabled: Boolean(user),
-    queryFn: async () => (await apiClient.get<BranchRecord[]>("/api/org/branches")).data,
+    queryFn: async () => (await apiClient.get<BranchRecord[]>("/api/org/branches", { all: "true" })).data,
   });
 
   useEffect(() => {
@@ -93,7 +93,7 @@ export function UserBranchAccessModal({
 
   const branchOptions = branches.map((b) => ({
     value: b.id,
-    label: b.name,
+    label: `${b.branchCode} — ${b.name}`,
     badge: b.branchCode,
     subtitle: `${b.city}, ${b.state}`,
   }));

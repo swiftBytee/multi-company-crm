@@ -1,19 +1,21 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ArrowRight, CheckCircle2, Lock, MailCheck, Unlock, UserPlus } from "lucide-react";
+import { ArrowRight, Check, CheckCircle2, ChevronDown, ChevronUp, Layers, Lock, MailCheck, Unlock, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { AppPopup } from "@/common/components/AppPopup";
 import { TableSkeleton } from "@/common/components/Skeleton";
-import { SearchableSelect } from "@/common/components/SearchableSelect";
 import { StatusBadge } from "@/common/components/StatusBadge";
+import { Badge } from "@/common/components/ui/badge";
 import { Button } from "@/common/components/ui/button";
 import { Input } from "@/common/components/ui/input";
 import { Textarea } from "@/common/components/ui/textarea";
 import { Label } from "@/common/components/ui/label";
+import { formatDateTimeDMY } from "@/common/utility/dateFormat";
 import { useTenantStore } from "@/store/useTenantStore";
-import { LEAD_STAGE_OPTIONS } from "../constants/leadFormDefaults";
+import { LEAD_STAGES } from "../constants/leadFormDefaults";
 import {
+  useBulkAdvanceLeadStages,
   useConvertLead,
   useLeadById,
   useRequestWonOtp,
@@ -35,25 +37,42 @@ export function LeadStageModal({
   const { data: lead, isLoading } = useLeadById(leadId);
   const requestOtpMut = useRequestWonOtp();
   const stageMut = useUpdateLeadStage();
+  const bulkMut = useBulkAdvanceLeadStages();
   const unlockMut = useUnlockLead();
   const reqUnlockMut = useRequestUnlockLead();
   const convertMut = useConvertLead();
 
-  const [toStatus, setToStatus] = useState("");
+  const [stagePickerOpen, setStagePickerOpen] = useState(true);
+  const [selectedStages, setSelectedStages] = useState<string[]>([]);
   const [remarks, setRemarks] = useState("");
+  const [reminderDate, setReminderDate] = useState("");
   const [clientOtp, setClientOtp] = useState("");
   const [unlockReason, setUnlockReason] = useState("");
   const [otpSentTo, setOtpSentTo] = useState("");
 
   useEffect(() => {
     if (lead) {
-      setToStatus(lead.status);
+      setSelectedStages([]);
+      setStagePickerOpen(true);
       setRemarks("");
+      setReminderDate(lead.reminderDate ? String(lead.reminderDate).slice(0, 10) : "");
       setClientOtp("");
       setUnlockReason("");
       setOtpSentTo("");
     }
   }, [lead]);
+
+  const toggleStage = (st: string) => {
+    setSelectedStages((prev) => {
+      if (prev.includes(st)) return prev.filter((x) => x !== st);
+      const next = [...prev, st];
+      return LEAD_STAGES.filter((s) => next.includes(s));
+    });
+  };
+
+  const finalStage = selectedStages[selectedStages.length - 1] || "";
+  const requiresWonOtp = selectedStages.includes("WON");
+  const isUpdating = stageMut.isPending || bulkMut.isPending;
 
   const handleRequestOtp = async () => {
     if (!lead) return;
@@ -67,19 +86,35 @@ export function LeadStageModal({
   };
 
   const handleMoveStage = async () => {
-    if (!lead || !toStatus) return;
-    if (toStatus === "WON" && clientOtp.trim().length !== 6) {
+    if (!lead) return;
+    if (selectedStages.length === 0) {
+      toast.error("Click Select Stage and choose at least 1 stage");
+      return;
+    }
+    if (requiresWonOtp && clientOtp.trim().length !== 6) {
       toast.error("Enter the 6-digit Client Email OTP to mark WON");
       return;
     }
     try {
-      await stageMut.mutateAsync({
-        id: lead.id,
-        toStatus,
-        remarks,
-        clientOtp: toStatus === "WON" ? clientOtp.trim() : undefined,
-      });
-      toast.success(`Lead moved to ${toStatus.replaceAll("_", " ")}`);
+      if (selectedStages.length === 1 && !reminderDate) {
+        await stageMut.mutateAsync({
+          id: lead.id,
+          toStatus: selectedStages[0],
+          remarks,
+          clientOtp: selectedStages[0] === "WON" ? clientOtp.trim() : undefined,
+        });
+        toast.success(`Lead moved to ${selectedStages[0].replaceAll("_", " ")}`);
+      } else {
+        await bulkMut.mutateAsync({
+          leadIds: [lead.id],
+          stages: selectedStages,
+          remarks: remarks.trim() || undefined,
+          reminderDate: reminderDate || undefined,
+          clientOtp: requiresWonOtp ? clientOtp.trim() : undefined,
+        });
+        toast.success(`Lead moved across ${selectedStages.length} stage(s) → ${finalStage.replaceAll("_", " ")}`);
+      }
+      setSelectedStages([]);
       setRemarks("");
       setClientOtp("");
     } catch (err) {
@@ -112,8 +147,8 @@ export function LeadStageModal({
     <AppPopup
       visible={Boolean(leadId)}
       onClose={onClose}
-      title={lead ? `Pipeline & History — ${lead.leadCode} (${lead.businessName})` : "Lead Pipeline"}
-      subtitle="Full chronological stage timeline including loop-backs, Client Email OTP for WON, and conversion."
+      title={lead ? `Move / Update Stage — ${lead.leadCode} (${lead.businessName})` : "Lead Pipeline"}
+      subtitle="Select 1 or multiple stages in sequence — every transition is recorded in Stage History."
       size="lg"
     >
       {isLoading || !lead ? (
@@ -121,7 +156,7 @@ export function LeadStageModal({
       ) : (
         <div className="space-y-4">
           {/* Status Banner */}
-          <div className="p-3 border border-border rounded-sm bg-muted/40 flex flex-wrap items-center justify-between gap-2">
+          <div className="p-3 border border-border rounded-xl bg-muted/40 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <span className="text-xs font-semibold text-muted-foreground">Current Stage:</span>
               <StatusBadge status={lead.status} />
@@ -142,9 +177,9 @@ export function LeadStageModal({
             )}
           </div>
 
-          {/* Unlock Form if Locked (SuperAdmin/Admin unlock directly; regular staff request permission!) */}
+          {/* Unlock Form if Locked */}
           {lead.isLocked && (
-            <div className="p-3.5 border border-rose-500/30 bg-rose-500/5 rounded-sm space-y-2.5">
+            <div className="p-3.5 border border-rose-500/30 bg-rose-500/5 rounded-xl space-y-2.5">
               <p className="text-xs font-bold text-rose-700 dark:text-rose-400">
                 {isSuperAdmin
                   ? "Lead is locked — as Super Admin you can unlock immediately or move stage directly below."
@@ -183,20 +218,82 @@ export function LeadStageModal({
           )}
 
           {(!lead.isLocked || isSuperAdmin) && (
-            <div className="p-3.5 border border-border rounded-sm bg-surface space-y-3">
+            <div className="p-3.5 border border-border rounded-xl bg-surface space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={stagePickerOpen ? "primary" : "secondary"}
+                  onClick={() => setStagePickerOpen((v) => !v)}
+                >
+                  <Layers size={13} />
+                  Select Stage {selectedStages.length > 0 ? `(${selectedStages.length} selected)` : "(1 or Many)"}
+                  {stagePickerOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                </Button>
+                {selectedStages.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedStages([])}
+                    className="text-[11px] font-bold text-rose-600 hover:underline cursor-pointer"
+                  >
+                    Clear Selection
+                  </button>
+                )}
+              </div>
+
+              {stagePickerOpen && (
+                <div className="p-3 rounded-xl bg-muted/30 border border-border space-y-2.5">
+                  <p className="text-[11px] text-muted-foreground font-semibold">
+                    Click 1 stage to move directly, or click multiple stages to log each step in sequence:
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {LEAD_STAGES.map((st) => {
+                      const active = selectedStages.includes(st);
+                      const isCurrent = lead.status === st;
+                      return (
+                        <button
+                          key={st}
+                          type="button"
+                          onClick={() => toggleStage(st)}
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-all inline-flex items-center gap-1 cursor-pointer ${
+                            active
+                              ? "bg-primary text-white border-primary shadow-xs"
+                              : isCurrent
+                                ? "bg-blue-50 dark:bg-blue-950/30 text-blue-700 dark:text-blue-300 border-blue-300"
+                                : "bg-surface text-foreground border-border hover:border-primary/60"
+                          }`}
+                        >
+                          {active && <Check size={12} />}
+                          {st.replaceAll("_", " ")}
+                          {isCurrent && !active && <span className="text-[9.5px] opacity-75">(Current)</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {selectedStages.length > 0 && (
+                <div className="p-2.5 rounded-xl bg-blue-50/50 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-800 flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-bold text-muted-foreground mr-1">Path:</span>
+                  <Badge tone="slate">{lead.status.replaceAll("_", " ")}</Badge>
+                  {selectedStages.map((s) => (
+                    <span key={s} className="inline-flex items-center gap-1">
+                      <ArrowRight size={11} className="text-primary" />
+                      <Badge tone={s === "WON" ? "emerald" : s === "LOST" ? "rose" : "blue"}>{s.replaceAll("_", " ")}</Badge>
+                    </span>
+                  ))}
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <Label required>Move to Stage</Label>
-                  <SearchableSelect
-                    options={LEAD_STAGE_OPTIONS}
-                    value={toStatus}
-                    onChange={setToStatus}
-                    isClearable={false}
-                  />
+                  <Label>Next Follow-up Reminder Date (Optional)</Label>
+                  <Input type="date" value={reminderDate} onChange={(e) => setReminderDate(e.target.value)} />
                 </div>
-                {toStatus === "WON" && (
+                {requiresWonOtp && (
                   <div>
-                    <Label required>Client Email OTP (6 Digits)</Label>
+                    <Label required>Client Email OTP (6 Digits for WON)</Label>
                     <div className="flex gap-1.5">
                       <Input
                         value={clientOtp}
@@ -205,28 +302,23 @@ export function LeadStageModal({
                         maxLength={6}
                         className="font-mono tracking-widest"
                       />
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={handleRequestOtp}
-                        isLoading={requestOtpMut.isPending}
-                      >
+                      <Button size="sm" variant="secondary" onClick={handleRequestOtp} isLoading={requestOtpMut.isPending}>
                         <MailCheck size={13} /> Send OTP
                       </Button>
                     </div>
-                    {otpSentTo && (
-                      <p className="text-[11px] text-emerald-600 mt-0.5">OTP emailed to {otpSentTo} (valid 10m)</p>
-                    )}
+                    {otpSentTo && <p className="text-[11px] text-emerald-600 mt-0.5">OTP emailed to {otpSentTo} (valid 10m)</p>}
                   </div>
                 )}
               </div>
+
               <div>
                 <Label>Stage Remarks</Label>
-                <Textarea value={remarks} onChange={(e) => setRemarks(e.target.value)} placeholder="Notes about this discussion / negotiation / loop-back..." />
+                <Textarea value={remarks} onChange={(e) => setRemarks(e.target.value)} placeholder="Notes about calls, visits, proposal, or negotiation..." />
               </div>
+
               <div className="flex justify-end">
-                <Button size="sm" onClick={handleMoveStage} isLoading={stageMut.isPending}>
-                  Update Stage <ArrowRight size={13} />
+                <Button size="sm" onClick={handleMoveStage} isLoading={isUpdating} disabled={selectedStages.length === 0}>
+                  {selectedStages.length > 1 ? `Advance ${selectedStages.length} Stages` : "Update Stage"} <ArrowRight size={13} />
                 </Button>
               </div>
             </div>
@@ -237,7 +329,7 @@ export function LeadStageModal({
             <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
               Stage Timeline ({lead.stageHistory?.length ?? 0} transitions)
             </h3>
-            <div className="border border-border rounded-sm divide-y divide-border/70 max-h-60 overflow-y-auto">
+            <div className="border border-border rounded-xl divide-y divide-border/70 max-h-60 overflow-y-auto">
               {(lead.stageHistory ?? []).map((h) => (
                 <div key={h.id} className="p-2.5 flex items-start justify-between gap-2 text-xs bg-surface">
                   <div>
@@ -252,7 +344,7 @@ export function LeadStageModal({
                     {h.remarks && <p className="text-[11px] text-foreground mt-1">{h.remarks}</p>}
                   </div>
                   <div className="text-right text-[10px] text-muted-foreground shrink-0">
-                    <p>{new Date(h.changedAt).toLocaleString()}</p>
+                    <p className="font-mono">{formatDateTimeDMY(h.changedAt)}</p>
                     {h.changedBy && <p>{h.changedBy.fullName}</p>}
                   </div>
                 </div>

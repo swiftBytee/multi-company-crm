@@ -7,6 +7,9 @@ import { toast } from "sonner";
 import { apiClient, resolveUploadUrl } from "@/common/utility/apiClient";
 import { SearchableSelect } from "@/common/components/SearchableSelect";
 import { Tabs } from "@/common/components/Tabs";
+import { PaginationBar } from "@/common/components/PaginationBar";
+import { useServerTableState } from "@/common/hooks/useServerTableState";
+import { usePaginatedApi } from "@/common/hooks/usePaginatedApi";
 import { Badge } from "@/common/components/ui/badge";
 import { Button } from "@/common/components/ui/button";
 import { Input } from "@/common/components/ui/input";
@@ -29,34 +32,25 @@ export function CollabIndex() {
   const [msgToId, setMsgToId] = useState("");
   const [msgBody, setMsgBody] = useState("");
 
-  const { data: events = [] } = useQuery({
-    queryKey: ["collab-events"],
-    queryFn: async () => (await apiClient.get<Array<{ id: string; title: string; description: string | null; eventType: string; startAt: string }>>("/api/collab/events")).data,
-  });
-  const { data: messages = [] } = useQuery({
-    queryKey: ["collab-messages"],
-    queryFn: async () => (await apiClient.get<Array<{ id: string; body: string; createdAt: string; sender?: { fullName: string }; receiver?: { fullName: string } }>>("/api/collab/messages")).data,
-  });
-  const { data: users = [] } = useQuery({
-    queryKey: ["rbac-users"],
-    queryFn: async () => (await apiClient.get<Array<{ id: string; fullName: string; email: string }>>("/api/rbac/users")).data,
-  });
-  const { data: bin = [] } = useQuery({
-    queryKey: ["collab-bin"],
-    queryFn: async () => (await apiClient.get<Array<{ id: string; moduleCode: string; entityType: string; displayTitle: string; deletedAt: string; deletedBy?: { fullName: string } | null }>>("/api/collab/recycle-bin")).data,
-  });
-  const { data: logs = [] } = useQuery({
-    queryKey: ["collab-logs"],
-    queryFn: async () => (await apiClient.get<Array<{ id: string; moduleCode: string; action: string; description: string; createdAt: string; user?: { fullName: string } | null }>>("/api/collab/activity-logs", { limit: 50 })).data,
-  });
-  const { data: notes = [] } = useQuery({
-    queryKey: ["collab-notes"],
-    queryFn: async () => (await apiClient.get<Array<{ id: string; title: string; content: string; isPinned: boolean }>>("/api/collab/notes")).data,
-  });
-  const { data: files = [] } = useQuery({
-    queryKey: ["collab-files"],
-    queryFn: async () => (await apiClient.get<Array<{ id: string; fileName: string; fileUrl: string; entityType: string; createdAt?: string; uploadedAt?: string }>>("/api/collab/files")).data,
-  });
+  const evTbl = useServerTableState({ defaultLimit: 15 });
+  const msgTbl = useServerTableState({ defaultLimit: 15 });
+  const binTbl = useServerTableState({ defaultLimit: 15 });
+  const logTbl = useServerTableState({ defaultLimit: 20 });
+  const noteTbl = useServerTableState({ defaultLimit: 12 });
+  const fileTbl = useServerTableState({ defaultLimit: 15 });
+  const { data: evRes, isFetching: fetchingEv } = usePaginatedApi<{ id: string; title: string; description: string | null; eventType: string; startAt: string }>(["collab-events"], "/api/collab/events", evTbl.queryParams);
+  const { data: msgRes, isFetching: fetchingMsg } = usePaginatedApi<{ id: string; body: string; createdAt: string; sender?: { fullName: string }; receiver?: { fullName: string } }>(["collab-messages"], "/api/collab/messages", msgTbl.queryParams);
+  const { data: users = [] } = useQuery({ queryKey: ["rbac-users", "all"], queryFn: async () => (await apiClient.get<Array<{ id: string; fullName: string; email: string }>>("/api/rbac/users", { all: "true" })).data });
+  const { data: binRes, isFetching: fetchingBin } = usePaginatedApi<{ id: string; moduleCode: string; entityType: string; displayTitle: string; deletedAt: string; deletedBy?: { fullName: string } | null }>(["collab-bin"], "/api/collab/recycle-bin", binTbl.queryParams);
+  const { data: logRes, isFetching: fetchingLog } = usePaginatedApi<{ id: string; moduleCode: string; action: string; description: string; createdAt: string; user?: { fullName: string } | null }>(["collab-logs"], "/api/collab/activity-logs", logTbl.queryParams);
+  const { data: noteRes, isFetching: fetchingNote } = usePaginatedApi<{ id: string; title: string; content: string; isPinned: boolean }>(["collab-notes"], "/api/collab/notes", noteTbl.queryParams);
+  const { data: fileRes, isFetching: fetchingFile } = usePaginatedApi<{ id: string; fileName: string; fileUrl: string; entityType: string; createdAt?: string; uploadedAt?: string }>(["collab-files"], "/api/collab/files", fileTbl.queryParams);
+  const events = evRes?.items ?? [];
+  const messages = msgRes?.items ?? [];
+  const bin = binRes?.items ?? [];
+  const logs = logRes?.items ?? [];
+  const notes = noteRes?.items ?? [];
+  const files = fileRes?.items ?? [];
 
   const addEventMut = useMutation({
     mutationFn: async () => apiClient.post("/api/collab/events", { title: evTitle, eventType: evType, startAt: evStart, description: evDesc || undefined }),
@@ -119,12 +113,12 @@ export function CollabIndex() {
         activeTab={tab}
         onChange={setTab}
         tabs={[
-          { id: "calendar", label: `Team Calendar (${events.length})` },
-          { id: "messages", label: `Direct Messages (${messages.length})` },
-          { id: "notes", label: `Personal Notes (${notes.length})` },
-          { id: "files", label: `Files (${files.length})` },
-          { id: "activity", label: `Activity Logs (${logs.length})` },
-          { id: "recycle", label: `Recycle Bin (${bin.length})` },
+          { id: "calendar", label: `Team Calendar (${evRes?.meta.total ?? events.length})` },
+          { id: "messages", label: `Direct Messages (${msgRes?.meta.total ?? messages.length})` },
+          { id: "notes", label: `Personal Notes (${noteRes?.meta.total ?? notes.length})` },
+          { id: "files", label: `Files (${fileRes?.meta.total ?? files.length})` },
+          { id: "activity", label: `Activity Logs (${logRes?.meta.total ?? logs.length})` },
+          { id: "recycle", label: `Recycle Bin (${binRes?.meta.total ?? bin.length})` },
         ]}
       />
 
@@ -148,6 +142,7 @@ export function CollabIndex() {
                 <span className="font-mono text-[11px] font-bold text-primary shrink-0">{new Date(ev.startAt).toLocaleString()}</span>
               </div>
             ))}
+            <PaginationBar compact page={evTbl.page} limit={evTbl.limit} total={evRes?.meta.total ?? events.length} totalPages={evRes?.meta.totalPages} isFetching={fetchingEv} onPageChange={evTbl.setPage} onLimitChange={evTbl.setLimit} />
           </div>
         </div>
       )}
@@ -170,6 +165,7 @@ export function CollabIndex() {
                 <p className="whitespace-pre-line text-foreground">{m.body}</p>
               </div>
             ))}
+            <PaginationBar compact page={msgTbl.page} limit={msgTbl.limit} total={msgRes?.meta.total ?? messages.length} totalPages={msgRes?.meta.totalPages} isFetching={fetchingMsg} onPageChange={msgTbl.setPage} onLimitChange={msgTbl.setLimit} />
           </div>
         </div>
       )}
@@ -196,6 +192,9 @@ export function CollabIndex() {
           </table>
         </div>
       )}
+      {tab === "recycle" && (
+        <PaginationBar page={binTbl.page} limit={binTbl.limit} total={binRes?.meta.total ?? bin.length} totalPages={binRes?.meta.totalPages} isFetching={fetchingBin} onPageChange={binTbl.setPage} onLimitChange={binTbl.setLimit} />
+      )}
 
       {tab === "activity" && (
         <div className="card-3d overflow-x-auto">
@@ -208,6 +207,9 @@ export function CollabIndex() {
             </tbody>
           </table>
         </div>
+      )}
+      {tab === "activity" && (
+        <PaginationBar page={logTbl.page} limit={logTbl.limit} total={logRes?.meta.total ?? logs.length} totalPages={logRes?.meta.totalPages} isFetching={fetchingLog} onPageChange={logTbl.setPage} onLimitChange={logTbl.setLimit} />
       )}
 
       {tab === "notes" && (
@@ -228,6 +230,9 @@ export function CollabIndex() {
           </div>
         </div>
       )}
+      {tab === "notes" && (
+        <PaginationBar page={noteTbl.page} limit={noteTbl.limit} total={noteRes?.meta.total ?? notes.length} totalPages={noteRes?.meta.totalPages} isFetching={fetchingNote} onPageChange={noteTbl.setPage} onLimitChange={noteTbl.setLimit} />
+      )}
 
       {tab === "files" && (
         <div className="card-3d divide-y divide-border/70 text-xs">
@@ -238,6 +243,9 @@ export function CollabIndex() {
             </div>
           ))}
         </div>
+      )}
+      {tab === "files" && (
+        <PaginationBar page={fileTbl.page} limit={fileTbl.limit} total={fileRes?.meta.total ?? files.length} totalPages={fileRes?.meta.totalPages} isFetching={fetchingFile} onPageChange={fileTbl.setPage} onLimitChange={fileTbl.setLimit} />
       )}
     </div>
   );

@@ -29,7 +29,7 @@ export function DashboardIndex() {
       const res = await selectContextMutation.mutateAsync({ companyId, targetDomain: domain });
       if (res.redirectUrl) {
         toast.success(`Launching ${name} via SSO...`);
-        window.open(res.redirectUrl, "_blank", "noopener,noreferrer");
+        window.location.href = res.redirectUrl;
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Unable to launch SSO");

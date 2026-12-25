@@ -27,14 +27,20 @@ import { CardGridSkeleton } from "@/common/components/Skeleton";
 import { Badge, type BadgeTone } from "@/common/components/ui/badge";
 import { Button } from "@/common/components/ui/button";
 import { useModulePermission, useTenantStore } from "@/store/useTenantStore";
-import { useEngagements, useMyDeliverables, type EngagementRecord } from "./hooks/useEngagements";
+import { PaginationBar } from "@/common/components/PaginationBar";
+import { useServerTableState } from "@/common/hooks/useServerTableState";
+import { usePaginatedEngagements, usePaginatedMyDeliverables, type EngagementRecord } from "./hooks/useEngagements";
 import { EngagementForm } from "./components/EngagementForm";
 import { MyDeliverablesTab } from "./components/MyDeliverablesTab";
 
 function isDigitalMarketingEngagement(eng: EngagementRecord): boolean {
+  if (eng.domainOrServerMeta?.isComplimentary) return false;
   const slug = (eng.service.category?.slug || "").toLowerCase();
   const catName = (eng.service.category?.name || "").toLowerCase();
   const srvName = (eng.service.name || "").toLowerCase();
+  if (["domain-service", "cloud-service", "maintenance-service", "cloud-and-maintenance-service"].includes(slug) || /domain|hosting|server|ssl|amc|maintenance/.test(srvName)) {
+    return false;
+  }
   return (
     slug === "digital-marketing" ||
     catName.includes("digital marketing") ||
@@ -138,26 +144,28 @@ export function EngagementsIndex() {
   }, [trackParam]);
 
   const activeFinancialYear = useTenantStore((s) => s.activeFinancialYear);
-  const { data = [], isLoading } = useEngagements(activeFinancialYear);
-  const { data: myTasks = [] } = useMyDeliverables();
+  const tbl = useServerTableState({ defaultLimit: 15, defaultSortBy: "createdAt" });
+  const { data: res, isLoading, isFetching } = usePaginatedEngagements({
+    ...tbl.queryParams,
+    financialYear: activeFinancialYear && activeFinancialYear !== "ALL" ? activeFinancialYear : undefined,
+    track: tab === "digital-marketing" || tab === "retainers" ? tab : undefined,
+    health: healthFilter || undefined,
+    assignee: assigneeFilter || undefined,
+  });
+  const { data: myTasksRes } = usePaginatedMyDeliverables({ page: 1, limit: 1 });
+  const data = res?.items ?? [];
+  const engSummary = res?.meta.summary;
+  const myTasksTotal = myTasksRes?.meta.total ?? 0;
 
   const enrichedAll = useMemo(() => data.map(enrichEngagement), [data]);
-  const dmList = useMemo(() => enrichedAll.filter(isDigitalMarketingEngagement), [enrichedAll]);
-  const retainerList = useMemo(() => enrichedAll.filter((e) => !isDigitalMarketingEngagement(e)), [enrichedAll]);
-  const baseTrackList = tab === "digital-marketing" ? dmList : tab === "retainers" ? retainerList : enrichedAll;
+  const baseTrackList = enrichedAll;
 
   const allAssigneeOptions = useMemo(() => {
     const names = Array.from(new Set(enrichedAll.flatMap((e) => e.assignees))).sort();
     return names.map((n) => ({ value: n, label: n }));
   }, [enrichedAll]);
 
-  const displayedList = useMemo(() => {
-    return baseTrackList.filter((e) => {
-      if (healthFilter && e.health !== healthFilter) return false;
-      if (assigneeFilter && !e.assignees.includes(assigneeFilter)) return false;
-      return true;
-    });
-  }, [baseTrackList, healthFilter, assigneeFilter]);
+  const displayedList = enrichedAll;
 
   const activeCount = baseTrackList.filter((e) => e.status === "ACTIVE").length;
   const mrrValue = Math.round(
@@ -175,6 +183,7 @@ export function EngagementsIndex() {
 
   const handleTabChange = (next: string) => {
     setTab(next);
+    tbl.setPage(1);
     if (next === "digital-marketing") router.replace("/engagements?track=digital-marketing");
     else if (next === "retainers") router.replace("/engagements?track=retainers");
     else if (trackParam) router.replace("/engagements");
@@ -329,10 +338,10 @@ export function EngagementsIndex() {
         activeTab={tab}
         onChange={handleTabChange}
         tabs={[
-          { id: "retainers", label: `Retainers & AMC (${retainerList.length})` },
-          { id: "digital-marketing", label: `Digital Marketing (${dmList.length})` },
-          { id: "all", label: `All Subscriptions (${enrichedAll.length})` },
-          { id: "mine", label: `My Assigned Tasks (${myTasks.length})` },
+          { id: "retainers", label: `Retainers & AMC (${engSummary?.retainerCount ?? 0})` },
+          { id: "digital-marketing", label: `Digital Marketing (${engSummary?.dmCount ?? 0})` },
+          { id: "all", label: `All Subscriptions (${engSummary?.allCount ?? res?.meta.total ?? enrichedAll.length})` },
+          { id: "mine", label: `My Assigned Tasks (${myTasksTotal})` },
         ]}
       />
 
@@ -343,13 +352,14 @@ export function EngagementsIndex() {
           columns={columns}
           data={displayedList}
           isLoading={isLoading}
+          serverPagination={tbl.bindServerPagination(res?.meta, isFetching)}
           searchPlaceholder="Search client, engagement code, service, plan..."
           toolbarRight={
             <div className="flex flex-wrap items-center gap-2">
               <div className="w-44">
                 <SearchableSelect
                   value={healthFilter}
-                  onChange={setHealthFilter}
+                  onChange={(v) => { setHealthFilter(v); tbl.setPage(1); }}
                   placeholder="All Health States"
                   options={[
                     { value: "READY_TO_VERIFY", label: "Ready to Verify" },
@@ -361,7 +371,7 @@ export function EngagementsIndex() {
                 />
               </div>
               <div className="w-44">
-                <SearchableSelect value={assigneeFilter} onChange={setAssigneeFilter} placeholder="All Assignees" options={allAssigneeOptions} />
+                <SearchableSelect value={assigneeFilter} onChange={(v) => { setAssigneeFilter(v); tbl.setPage(1); }} placeholder="All Assignees" options={allAssigneeOptions} />
               </div>
             </div>
           }

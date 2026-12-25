@@ -2,6 +2,7 @@ import { z } from "zod";
 import { DocVerificationStatus, EmailPurpose, EmployeeDocType, KycStatus, ReminderChannel, ReminderType } from "@prisma/client";
 import { asyncHandler } from "../../shared/asyncHandler";
 import { sendSuccess } from "../../shared/response";
+import { buildPaginationMeta, paginateArray, parsePagination } from "../../shared/pagination";
 import { AppError } from "../../shared/errors";
 import { env } from "../../config/env";
 import { generateNumericOtp, sha256Hex } from "../../shared/crypto";
@@ -553,21 +554,41 @@ export const listQueue = asyncHandler(async (req, res) => {
     };
   });
 
-  // Sort: SUBMITTED first, then pendingDocs > 0, then IN_PROGRESS/REJECTED, then VERIFIED
+  const p = parsePagination(req, { defaultLimit: 15 });
+  const kycStatusFilter = String(req.query.kycStatus || "").toUpperCase();
+  const q = p.search.toLowerCase();
+
   const priorityRank: Record<string, number> = { SUBMITTED: 0, REJECTED: 1, IN_PROGRESS: 2, NOT_STARTED: 3, VERIFIED: 4 };
   rows.sort((a, b) => (priorityRank[a.kycStatus] ?? 5) - (priorityRank[b.kycStatus] ?? 5));
 
-  return sendSuccess(res, {
-    kycPayoutPolicy: settings?.kycPayoutPolicy ?? "HARD_BLOCK",
-    summary: {
-      total: rows.length,
-      verified: rows.filter((r) => r.kycStatus === "VERIFIED").length,
-      submitted: rows.filter((r) => r.kycStatus === "SUBMITTED").length,
-      pendingDocs: rows.reduce((s, r) => s + r.pendingDocsCount, 0),
-      incomplete: rows.filter((r) => r.kycStatus !== "VERIFIED").length,
-    },
-    rows,
+  const filtered = rows.filter((r) => {
+    if (kycStatusFilter && r.kycStatus !== kycStatusFilter) return false;
+    if (q) {
+      const hay = `${r.fullName} ${r.email} ${r.phone || ""} ${r.employeeCode || ""} ${r.panNumber || ""} ${r.branchName} ${r.designation}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
   });
+
+  const { items: pageRows, total } = paginateArray(filtered, p);
+
+  return sendSuccess(
+    res,
+    {
+      kycPayoutPolicy: settings?.kycPayoutPolicy ?? "HARD_BLOCK",
+      summary: {
+        total: rows.length,
+        verified: rows.filter((r) => r.kycStatus === "VERIFIED").length,
+        submitted: rows.filter((r) => r.kycStatus === "SUBMITTED").length,
+        pendingDocs: rows.reduce((s, r) => s + r.pendingDocsCount, 0),
+        incomplete: rows.filter((r) => r.kycStatus !== "VERIFIED").length,
+      },
+      rows: pageRows,
+    },
+    "Success",
+    200,
+    buildPaginationMeta(total, p)
+  );
 });
 
 export const reviewDocuments = asyncHandler(async (req, res) => {

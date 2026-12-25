@@ -20,6 +20,8 @@ import {
 import { toast } from "sonner";
 import { apiClient } from "@/common/utility/apiClient";
 import { DataTable } from "@/common/components/DataTable";
+import { useServerTableState } from "@/common/hooks/useServerTableState";
+import { usePaginatedApi } from "@/common/hooks/usePaginatedApi";
 import { RowActions } from "@/common/components/RowActions";
 import { KpiCard } from "@/common/components/KpiCard";
 import { Tabs } from "@/common/components/Tabs";
@@ -101,10 +103,14 @@ export function RecurringExpensesIndex() {
   const [payRef, setPayRef] = useState("");
   const [payRemarks, setPayRemarks] = useState("");
 
-  const { data = [], isLoading } = useQuery({
-    queryKey: ["erp-recurring"],
-    queryFn: async () => (await apiClient.get<RecSchedule[]>("/api/recurring-expenses/schedules")).data,
-  });
+  const tbl = useServerTableState({ defaultLimit: 15 });
+  const { data: recRes, isLoading, isFetching } = usePaginatedApi<RecSchedule, { totalAll: number; overdueCount: number; dueSoonCount: number; pendingDueCount: number; pendingDueAmount: number; activeCount: number; monthlyBurn: number; totalCyclesPaid: number; personalCount: number; companyCount: number; pausedCount: number }>(
+    ["erp-recurring", filterTab],
+    "/api/recurring-expenses/schedules",
+    { ...tbl.queryParams, filterTab: filterTab !== "ALL" ? filterTab : undefined }
+  );
+  const data = recRes?.items ?? [];
+  const recSummary = recRes?.meta.summary;
 
   const { control, register, handleSubmit, reset, formState: { errors } } = useForm<RecValues>({
     resolver: zodResolver(recSchema),
@@ -454,20 +460,21 @@ export function RecurringExpensesIndex() {
       {/* Filter Tabs + Proper Enterprise DataTable */}
       <Tabs
         activeTab={filterTab}
-        onChange={setFilterTab}
+        onChange={(v) => { setFilterTab(v); tbl.setPage(1); }}
         tabs={[
-          { id: "ALL", label: `All Bills (${enriched.length})` },
-          { id: "DUE", label: `Pending Due / Overdue (${pendingDueCount})` },
-          { id: "PERSONAL", label: `Private / Personal (${enriched.filter((r) => r.ownerScope === "PERSONAL_OWN").length})` },
-          { id: "COMPANY", label: `Company / Branch (${enriched.filter((r) => r.ownerScope !== "PERSONAL_OWN").length})` },
-          { id: "PAUSED", label: `Paused / Completed (${enriched.filter((r) => r.status !== "ACTIVE").length})` },
+          { id: "ALL", label: `All Bills (${recSummary?.totalAll ?? recRes?.meta.total ?? enriched.length})` },
+          { id: "DUE", label: `Pending Due / Overdue (${recSummary?.pendingDueCount ?? pendingDueCount})` },
+          { id: "PERSONAL", label: `Private / Personal (${recSummary?.personalCount ?? 0})` },
+          { id: "COMPANY", label: `Company / Branch (${recSummary?.companyCount ?? 0})` },
+          { id: "PAUSED", label: `Paused / Completed (${recSummary?.pausedCount ?? 0})` },
         ]}
       />
 
       <DataTable
         columns={columns}
-        data={filteredRows}
+        data={enriched}
         isLoading={isLoading}
+        serverPagination={tbl.bindServerPagination(recRes?.meta, isFetching)}
         searchPlaceholder="Search bill title, vendor, account no, schedule code..."
       />
 

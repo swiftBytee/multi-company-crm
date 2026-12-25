@@ -294,6 +294,7 @@ async function main() {
     { actionCode: "FNF_SETTLEMENT", label: "Employee Full & Final settlement approval" },
     { actionCode: "REIMBURSEMENT_CLAIM", label: "Employee reimbursement above threshold", thresholdAmount: 2500 },
     { actionCode: "COMMISSION_PAYOUT", label: "Commission / referral payout approval" },
+    { actionCode: "USER_CREATE", label: "New User Creation & KYC Onboarding" },
   ];
   for (const r of approvalRules) {
     await prisma.approvalRule.upsert({

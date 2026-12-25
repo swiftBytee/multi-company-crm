@@ -11,17 +11,20 @@ import {
   type SortingState,
   useReactTable,
 } from "@tanstack/react-table";
-import { ArrowUpDown, Calendar, ChevronLeft, ChevronRight, Download, Filter, Printer, RefreshCw, Search, X } from "lucide-react";
+import { ArrowUpDown, Calendar, Download, Filter, Printer, RefreshCw, Search, X } from "lucide-react";
 import { downloadCsv } from "@/common/utility/csvExport";
+import type { ServerTablePaginationBinding } from "@/common/hooks/useServerTableState";
 import { Input } from "./ui/input";
 import { Button } from "./ui/button";
+import { Badge } from "./ui/badge";
 import { TableRowsSkeleton } from "./Skeleton";
+import { PaginationBar } from "./PaginationBar";
 
 export interface DataTableQuickFilter<TData> {
   id: string;
   label: string;
   options: Array<{ value: string; label: string }>;
-  predicate: (row: TData, value: string) => boolean;
+  predicate?: (row: TData, value: string) => boolean;
 }
 
 const DATE_KEYS = [
@@ -65,7 +68,6 @@ function deepRowGlobalFilter<TData>(row: { original: TData }, _columnId: string,
   collectRowText(row.original, parts, 0);
   const haystack = parts.join(" ").toLowerCase();
   if (haystack.includes(rawQuery)) return true;
-  // Also match stripped alphanumeric numbers/codes (e.g., typing "2601" or "INV2026272601" or phone without dashes/spaces)
   const normQ = rawQuery.replace(/[^a-z0-9]/g, "");
   if (normQ.length >= 2) {
     const normHay = haystack.replace(/[^a-z0-9]/g, "");
@@ -92,6 +94,7 @@ interface DataTableProps<TData, TValue> {
   data: TData[];
   searchPlaceholder?: string;
   hideSearch?: boolean;
+  hidePagination?: boolean;
   hideDateFilter?: boolean;
   dateFieldKey?: string;
   isLoading?: boolean;
@@ -100,6 +103,7 @@ interface DataTableProps<TData, TValue> {
   quickFilters?: DataTableQuickFilter<TData>[];
   exportFilename?: string;
   onRefresh?: () => void;
+  serverPagination?: ServerTablePaginationBinding;
 }
 
 export function DataTable<TData, TValue>({
@@ -107,6 +111,7 @@ export function DataTable<TData, TValue>({
   data,
   searchPlaceholder = "Search records...",
   hideSearch = false,
+  hidePagination = false,
   hideDateFilter = false,
   dateFieldKey,
   isLoading = false,
@@ -115,25 +120,45 @@ export function DataTable<TData, TValue>({
   quickFilters,
   exportFilename,
   onRefresh,
+  serverPagination,
 }: DataTableProps<TData, TValue>) {
-  const [sorting, setSorting] = useState<SortingState>([]);
-  const [globalFilter, setGlobalFilter] = useState("");
-  const [filterValues, setFilterValues] = useState<Record<string, string>>({});
-  const [monthFilter, setMonthFilter] = useState("");
-  const [dateFrom, setDateFrom] = useState("");
-  const [dateTo, setDateTo] = useState("");
+  const isServer = Boolean(serverPagination);
 
-  const hasDateValues = useMemo(
-    () => !hideDateFilter && data.some((r) => extractRowDateIso(r, dateFieldKey) !== null),
-    [data, hideDateFilter, dateFieldKey]
-  );
+  const [localSorting, setLocalSorting] = useState<SortingState>([]);
+  const [localGlobalFilter, setLocalGlobalFilter] = useState("");
+  const [localFilterValues, setLocalFilterValues] = useState<Record<string, string>>({});
+  const [localMonthFilter, setLocalMonthFilter] = useState("");
+  const [localDateFrom, setLocalDateFrom] = useState("");
+  const [localDateTo, setLocalDateTo] = useState("");
+
+  const filterValues = isServer ? serverPagination!.filters : localFilterValues;
+  const monthFilter = isServer ? serverPagination!.month : localMonthFilter;
+  const dateFrom = isServer ? serverPagination!.dateFrom : localDateFrom;
+  const dateTo = isServer ? serverPagination!.dateTo : localDateTo;
+  const searchVal = isServer ? serverPagination!.search : localGlobalFilter;
+
+  const sorting: SortingState = useMemo(() => {
+    if (isServer) {
+      return serverPagination!.sortBy
+        ? [{ id: serverPagination!.sortBy, desc: serverPagination!.sortOrder === "desc" }]
+        : [];
+    }
+    return localSorting;
+  }, [isServer, serverPagination, localSorting]);
+
+  const hasDateValues = useMemo(() => {
+    if (hideDateFilter) return false;
+    if (isServer) return true;
+    return data.some((r) => extractRowDateIso(r, dateFieldKey) !== null);
+  }, [data, hideDateFilter, dateFieldKey, isServer]);
 
   const filteredData = useMemo(() => {
+    if (isServer) return data;
     let rows = data;
     if (quickFilters && quickFilters.length > 0) {
-      const active = quickFilters.filter((f) => filterValues[f.id]);
+      const active = quickFilters.filter((f) => filterValues[f.id] && f.predicate);
       if (active.length > 0) {
-        rows = rows.filter((row) => active.every((f) => f.predicate(row, filterValues[f.id])));
+        rows = rows.filter((row) => active.every((f) => f.predicate!(row, filterValues[f.id])));
       }
     }
     if (monthFilter || dateFrom || dateTo) {
@@ -147,7 +172,7 @@ export function DataTable<TData, TValue>({
       });
     }
     return rows;
-  }, [data, quickFilters, filterValues, monthFilter, dateFrom, dateTo, dateFieldKey]);
+  }, [data, isServer, quickFilters, filterValues, monthFilter, dateFrom, dateTo, dateFieldKey]);
 
   const activeFilterCount =
     Object.values(filterValues).filter(Boolean).length +
@@ -158,19 +183,47 @@ export function DataTable<TData, TValue>({
   const table = useReactTable({
     data: filteredData,
     columns,
-    state: { sorting, globalFilter },
-    globalFilterFn: deepRowGlobalFilter,
-    onSortingChange: setSorting,
-    onGlobalFilterChange: setGlobalFilter,
+    state: isServer
+      ? {
+          sorting,
+          pagination: {
+            pageIndex: Math.max(0, serverPagination!.page - 1),
+            pageSize: serverPagination!.limit,
+          },
+        }
+      : { sorting, globalFilter: localGlobalFilter },
+    manualPagination: isServer,
+    manualFiltering: isServer,
+    manualSorting: isServer,
+    pageCount: isServer ? serverPagination!.totalPages : undefined,
+    globalFilterFn: isServer ? undefined : deepRowGlobalFilter,
+    onSortingChange: (updater) => {
+      const next = typeof updater === "function" ? updater(sorting) : updater;
+      if (isServer) {
+        if (next.length > 0) {
+          serverPagination!.onSortChange(next[0].id, next[0].desc ? "desc" : "asc");
+        } else {
+          serverPagination!.onSortChange("", "desc");
+        }
+      } else {
+        setLocalSorting(next);
+      }
+    },
+    onGlobalFilterChange: isServer ? undefined : setLocalGlobalFilter,
     getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
-    getFilteredRowModel: getFilteredRowModel(),
-    getPaginationRowModel: getPaginationRowModel(),
-    initialState: { pagination: { pageSize: 15 } },
+    ...(isServer
+      ? {}
+      : {
+          getSortedRowModel: getSortedRowModel(),
+          getFilteredRowModel: getFilteredRowModel(),
+          ...(hidePagination ? {} : { getPaginationRowModel: getPaginationRowModel(), initialState: { pagination: { pageSize: 15 } } }),
+        }),
   });
 
   const handleExportCsv = () => {
-    const rows = table.getFilteredRowModel().rows.map((r) => r.original as Record<string, unknown>);
+    const rows = (isServer ? table.getRowModel().rows : table.getFilteredRowModel().rows).map(
+      (r) => r.original as Record<string, unknown>
+    );
     if (rows.length === 0) return;
     const sample = rows[0];
     const keys = Object.keys(sample).filter((k) => {
@@ -184,6 +237,11 @@ export function DataTable<TData, TValue>({
       rows
     );
   };
+
+  const clientTotal = isServer ? 0 : table.getFilteredRowModel().rows.length;
+  const clientPage = isServer ? 1 : table.getState().pagination.pageIndex + 1;
+  const clientLimit = isServer ? 15 : table.getState().pagination.pageSize;
+  const clientTotalPages = isServer ? 1 : Math.max(1, table.getPageCount());
 
   return (
     <div className="space-y-3">
@@ -202,7 +260,10 @@ export function DataTable<TData, TValue>({
                     <Filter size={11} className="absolute left-2.5 text-muted-foreground pointer-events-none" />
                     <select
                       value={filterValues[qf.id] || ""}
-                      onChange={(e) => setFilterValues((prev) => ({ ...prev, [qf.id]: e.target.value }))}
+                      onChange={(e) => {
+                        if (isServer) serverPagination!.onFilterChange(qf.id, e.target.value);
+                        else setLocalFilterValues((prev) => ({ ...prev, [qf.id]: e.target.value }));
+                      }}
                       className={`inputField w-auto min-w-[120px] h-8 pl-7 pr-6 text-xs font-semibold ${
                         filterValues[qf.id] ? "border-primary text-primary bg-blue-50/40 dark:bg-blue-950/30" : ""
                       }`}
@@ -225,8 +286,12 @@ export function DataTable<TData, TValue>({
                     type="month"
                     value={monthFilter}
                     onChange={(e) => {
-                      setMonthFilter(e.target.value);
-                      if (e.target.value) { setDateFrom(""); setDateTo(""); }
+                      if (isServer) {
+                        serverPagination!.onMonthChange(e.target.value);
+                      } else {
+                        setLocalMonthFilter(e.target.value);
+                        if (e.target.value) { setLocalDateFrom(""); setLocalDateTo(""); }
+                      }
                     }}
                     title="Filter by Month"
                     className={`inputField w-[132px] h-8 pl-6 pr-1.5 text-[11px] font-semibold ${monthFilter ? "border-primary text-primary" : ""}`}
@@ -235,25 +300,39 @@ export function DataTable<TData, TValue>({
                 <input
                   type="date"
                   value={dateFrom}
-                  onChange={(e) => { setDateFrom(e.target.value); if (e.target.value) setMonthFilter(""); }}
+                  onChange={(e) => {
+                    if (isServer) serverPagination!.onDateFromChange(e.target.value);
+                    else { setLocalDateFrom(e.target.value); if (e.target.value) setLocalMonthFilter(""); }
+                  }}
                   title="From Date"
                   className={`inputField w-[124px] h-8 px-2 text-[11px] font-semibold hidden xl:block ${dateFrom ? "border-primary text-primary" : ""}`}
                 />
                 <input
                   type="date"
                   value={dateTo}
-                  onChange={(e) => { setDateTo(e.target.value); if (e.target.value) setMonthFilter(""); }}
+                  onChange={(e) => {
+                    if (isServer) serverPagination!.onDateToChange(e.target.value);
+                    else { setLocalDateTo(e.target.value); if (e.target.value) setLocalMonthFilter(""); }
+                  }}
                   title="To Date"
                   className={`inputField w-[124px] h-8 px-2 text-[11px] font-semibold hidden xl:block ${dateTo ? "border-primary text-primary" : ""}`}
                 />
               </div>
             )}
 
+            <Badge tone="blue" className="h-7 px-2.5 font-mono shrink-0" title="Filtered record count">
+              {(isServer ? serverPagination!.total : clientTotal).toLocaleString("en-IN")}{" "}
+              {(isServer ? serverPagination!.total : clientTotal) === 1 ? "Row" : "Rows"}
+            </Badge>
+
             {activeFilterCount > 0 && (
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={() => { setFilterValues({}); setMonthFilter(""); setDateFrom(""); setDateTo(""); }}
+                onClick={() => {
+                  if (isServer) serverPagination!.onClearFilters();
+                  else { setLocalFilterValues({}); setLocalMonthFilter(""); setLocalDateFrom(""); setLocalDateTo(""); }
+                }}
                 className="h-8 text-rose-600 hover:text-rose-700 shrink-0"
               >
                 <X size={12} /> Clear ({activeFilterCount})
@@ -262,8 +341,11 @@ export function DataTable<TData, TValue>({
 
             {!hideSearch && (
               <Input
-                value={globalFilter}
-                onChange={(e) => setGlobalFilter(e.target.value)}
+                value={searchVal}
+                onChange={(e) => {
+                  if (isServer) serverPagination!.onSearchChange(e.target.value);
+                  else setLocalGlobalFilter(e.target.value);
+                }}
                 placeholder={searchPlaceholder}
                 leftIcon={<Search size={13} />}
                 className="h-8 w-52 sm:w-60"
@@ -273,7 +355,7 @@ export function DataTable<TData, TValue>({
 
           <div className="flex flex-wrap items-center gap-1.5 shrink-0">
             {toolbarRight}
-            <Button variant="secondary" size="sm" onClick={handleExportCsv} disabled={table.getFilteredRowModel().rows.length === 0} title="Export table to Excel CSV">
+            <Button variant="secondary" size="sm" onClick={handleExportCsv} disabled={table.getRowModel().rows.length === 0} title="Export table to Excel CSV">
               <Download size={12} /> Excel
             </Button>
             <Button variant="secondary" size="sm" onClick={() => window.print()} title="Print table" className="hidden sm:inline-flex">
@@ -329,30 +411,23 @@ export function DataTable<TData, TValue>({
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-        <div className="flex items-center gap-2">
-          <select
-            value={table.getState().pagination.pageSize}
-            onChange={(e) => table.setPageSize(Number(e.target.value))}
-            className="inputField h-7 w-16 text-xs"
-          >
-            {[10, 15, 25, 50, 100].map((n) => (
-              <option key={n} value={n}>{n}</option>
-            ))}
-          </select>
-          <span>
-            Page {table.getState().pagination.pageIndex + 1} of {Math.max(1, table.getPageCount())} ({table.getFilteredRowModel().rows.length} rows)
-          </span>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <Button variant="secondary" size="sm" onClick={() => table.previousPage()} disabled={!table.getCanPreviousPage()}>
-            <ChevronLeft size={14} /> Prev
-          </Button>
-          <Button variant="secondary" size="sm" onClick={() => table.nextPage()} disabled={!table.getCanNextPage()}>
-            Next <ChevronRight size={14} />
-          </Button>
-        </div>
-      </div>
+      {!hidePagination && (
+        <PaginationBar
+          page={isServer ? serverPagination!.page : clientPage}
+          limit={isServer ? serverPagination!.limit : clientLimit}
+          total={isServer ? serverPagination!.total : clientTotal}
+          totalPages={isServer ? serverPagination!.totalPages : clientTotalPages}
+          isFetching={isServer ? serverPagination!.isFetching : false}
+          onPageChange={(nextPage) => {
+            if (isServer) serverPagination!.onPageChange(nextPage);
+            else table.setPageIndex(nextPage - 1);
+          }}
+          onLimitChange={(nextLimit) => {
+            if (isServer) serverPagination!.onLimitChange(nextLimit);
+            else table.setPageSize(nextLimit);
+          }}
+        />
+      )}
     </div>
   );
 }

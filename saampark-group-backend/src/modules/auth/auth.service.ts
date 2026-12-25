@@ -2,7 +2,7 @@ import bcrypt from "bcryptjs";
 import { CompanyStatus } from "@prisma/client";
 import { prisma } from "../../config/prisma";
 import { AppError } from "../../shared/errors";
-import { signGroupToken } from "../../shared/jwt";
+import { signGroupToken, verifyGroupToken } from "../../shared/jwt";
 import { decryptSecret, generateRandomCode, sha256Hex } from "../../shared/crypto";
 import { logGroupAudit } from "../audit/audit.service";
 
@@ -80,6 +80,14 @@ export async function login(email: string, password: string, ipAddress?: string)
   const ok = await bcrypt.compare(password, user.passwordHash);
   if (!ok) {
     throw new AppError(401, "Invalid email or password", "INVALID_CREDENTIALS");
+  }
+
+  if (!user.isSuperAdmin && !user.canAccessGroupPanel) {
+    throw new AppError(
+      403,
+      "Group Control Plane access is disabled for this account. Please sign in directly on your company ERP domain.",
+      "GROUP_PANEL_DISABLED"
+    );
   }
 
   await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
@@ -297,6 +305,7 @@ export async function exchangeSsoCode(rawCode: string, domain: string) {
       fullName: ssoRecord.user.fullName,
       email: ssoRecord.user.email,
       phone: ssoRecord.user.phone,
+      dateOfBirth: ssoRecord.user.dateOfBirth ? ssoRecord.user.dateOfBirth.toISOString().slice(0, 10) : null,
       avatarUrl: ssoRecord.user.avatarUrl,
       isSuperAdmin: ssoRecord.user.isSuperAdmin,
     },
@@ -336,4 +345,184 @@ export async function changePassword(userId: string, currentPassword: string, ne
   const passwordHash = await bcrypt.hash(newPassword, 12);
   await prisma.user.update({ where: { id: userId }, data: { passwordHash } });
   return { updated: true };
+}
+
+export async function companyLoginInternal(email: string, password: string, domain: string, ipAddress?: string) {
+  const host = normalizeHost(domain);
+  const activeCompanies = await prisma.company.findMany({ where: { status: CompanyStatus.ACTIVE } });
+  const company = activeCompanies.find((c) => {
+    const allowed = [
+      normalizeHost(c.primaryDomain),
+      ...((Array.isArray(c.allowedDomainsJson) ? c.allowedDomainsJson : []) as string[]).map(normalizeHost),
+    ];
+    return allowed.includes(host);
+  });
+  if (!company) {
+    throw new AppError(404, `No active company registered for domain '${host}'`, "COMPANY_NOT_FOUND");
+  }
+
+  const user = await prisma.user.findUnique({ where: { email: email.toLowerCase().trim() } });
+  if (!user || !user.isActive) {
+    throw new AppError(401, "Invalid email or password", "INVALID_CREDENTIALS");
+  }
+  const ok = await bcrypt.compare(password, user.passwordHash);
+  if (!ok) {
+    throw new AppError(401, "Invalid email or password", "INVALID_CREDENTIALS");
+  }
+
+  let chosenRole: { id: string; name: string; slug: string; scope: string } | null = null;
+  if (user.isSuperAdmin) {
+    const saRole = await prisma.role.findFirst({ where: { slug: "super-admin", isActive: true } });
+    chosenRole = saRole
+      ? { id: saRole.id, name: saRole.name, slug: saRole.slug, scope: saRole.scope }
+      : { id: "super-admin", name: "Super Admin", slug: "super-admin", scope: "GLOBAL" };
+  } else {
+    const assignment = await prisma.userCompanyRole.findFirst({
+      where: { userId: user.id, companyId: company.id, role: { isActive: true } },
+      include: { role: true },
+      orderBy: [{ isDefault: "desc" }, { assignedAt: "asc" }],
+    });
+    if (!assignment?.role) {
+      throw new AppError(403, `Your account is not assigned to ${company.name}`, "NO_COMPANY_ACCESS");
+    }
+    chosenRole = {
+      id: assignment.role.id,
+      name: assignment.role.name,
+      slug: assignment.role.slug,
+      scope: assignment.role.scope,
+    };
+  }
+
+  await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
+  await logGroupAudit({
+    userId: user.id,
+    action: "DIRECT_COMPANY_LOGIN",
+    entityType: "Company",
+    entityId: company.id,
+    description: `${user.email} signed in directly to ${company.code} (${host}) as ${chosenRole.name}`,
+    ipAddress,
+  });
+
+  const dbPassword = decryptSecret(company.dbPasswordEncrypted);
+  return {
+    user: {
+      id: user.id,
+      globalUserCode: user.globalUserCode,
+      fullName: user.fullName,
+      email: user.email,
+      phone: user.phone,
+      dateOfBirth: user.dateOfBirth ? user.dateOfBirth.toISOString().slice(0, 10) : null,
+      avatarUrl: user.avatarUrl,
+      isSuperAdmin: user.isSuperAdmin,
+    },
+    role: chosenRole,
+    company: {
+      id: company.id,
+      code: company.code,
+      name: company.name,
+      legalName: company.legalName,
+      slug: company.slug,
+      primaryDomain: company.primaryDomain,
+      logoUrl: company.logoUrl,
+      accentColorHex: company.accentColorHex,
+      themePaletteJson: company.themePaletteJson,
+      enabledModules: company.enabledModulesJson,
+    },
+    tenantDb: {
+      host: company.dbHost,
+      port: company.dbPort,
+      name: company.dbName,
+      user: company.dbUser,
+      password: dbPassword,
+    },
+  };
+}
+
+export async function verifySecondLogin(email: string, password: string, actorUserId: string, ipAddress?: string) {
+  const user = await prisma.user.findUnique({ where: { email: email.toLowerCase().trim() } });
+  if (!user || !user.isActive || !user.isSuperAdmin) {
+    throw new AppError(401, "Invalid Super Admin credentials", "REAUTH_FAILED");
+  }
+  const ok = await bcrypt.compare(password, user.passwordHash);
+  if (!ok) {
+    throw new AppError(401, "Invalid Super Admin credentials", "REAUTH_FAILED");
+  }
+  await logGroupAudit({
+    userId: actorUserId,
+    action: "SMTP_SECOND_LOGIN",
+    entityType: "User",
+    entityId: user.id,
+    description: `Verified second login for SMTP access (${user.email})`,
+    ipAddress,
+  });
+  return { verified: true, verifiedAt: new Date().toISOString(), email: user.email };
+}
+
+export async function issueGroupHandoffToken(masterUserId: string) {
+  const user = await prisma.user.findUnique({ where: { id: masterUserId } });
+  if (!user || !user.isActive) {
+    throw new AppError(401, "User not found or inactive", "USER_INACTIVE");
+  }
+  if (!user.isSuperAdmin && !user.canAccessGroupPanel) {
+    throw new AppError(403, "User does not have Group Control Plane access", "GROUP_PANEL_DISABLED");
+  }
+  const handoffToken = signGroupToken(
+    {
+      sub: user.id,
+      email: user.email,
+      fullName: user.fullName,
+      isSuperAdmin: user.isSuperAdmin,
+      purpose: "GROUP_HANDOFF",
+    },
+    "60s"
+  );
+  return { handoffToken };
+}
+
+export async function exchangeGroupHandoffToken(handoffToken: string, ipAddress?: string) {
+  let payload: ReturnType<typeof verifyGroupToken>;
+  try {
+    payload = verifyGroupToken(handoffToken);
+  } catch {
+    throw new AppError(401, "Group handoff token is invalid or expired", "HANDOFF_INVALID");
+  }
+  if (payload.purpose !== "GROUP_HANDOFF") {
+    throw new AppError(401, "Invalid token purpose", "HANDOFF_INVALID");
+  }
+  const user = await prisma.user.findUnique({ where: { id: payload.sub } });
+  if (!user || !user.isActive) {
+    throw new AppError(401, "User is inactive", "USER_INACTIVE");
+  }
+  if (!user.isSuperAdmin && !user.canAccessGroupPanel) {
+    throw new AppError(403, "Group Control Plane access disabled", "GROUP_PANEL_DISABLED");
+  }
+  const companies = await getUserCompanyChoices(user.id);
+  const token = signGroupToken({
+    sub: user.id,
+    email: user.email,
+    fullName: user.fullName,
+    isSuperAdmin: user.isSuperAdmin,
+    purpose: user.isSuperAdmin ? "CONTROL_PLANE" : "TENANT_SELECTOR",
+  });
+  await logGroupAudit({
+    userId: user.id,
+    action: "GROUP_HANDOFF_LOGIN",
+    entityType: "User",
+    entityId: user.id,
+    description: `Returned to Group Control Plane from tenant workspace (${user.email})`,
+    ipAddress,
+  });
+  return {
+    token,
+    user: {
+      id: user.id,
+      globalUserCode: user.globalUserCode,
+      fullName: user.fullName,
+      email: user.email,
+      phone: user.phone,
+      avatarUrl: user.avatarUrl,
+      isSuperAdmin: user.isSuperAdmin,
+    },
+    companies,
+  };
 }

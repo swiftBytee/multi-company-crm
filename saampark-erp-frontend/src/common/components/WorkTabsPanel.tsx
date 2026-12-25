@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient, resolveUploadUrl } from "@/common/utility/apiClient";
+import { formatDateDMY } from "@/common/utility/dateFormat";
 import { StatusBadge } from "@/common/components/StatusBadge";
 import { UserAvatar } from "@/common/components/UserAvatar";
 import { Badge } from "@/common/components/ui/badge";
@@ -206,7 +207,7 @@ export function WorkTabsPanel({
     mutationFn: async () =>
       apiClient.post("/api/billing/expenses", {
         branchId,
-        categoryId: expCatId || expCategories[0]?.id,
+        ...(expCatId || expCategories[0]?.id ? { categoryId: expCatId || expCategories[0]?.id } : { categoryName: entityType === "PROJECT" ? "Project Expense" : "Retainer Expense" }),
         ...(entityType === "PROJECT" ? { projectId: entityId } : { engagementId: entityId }),
         title: expTitle.trim(),
         amount: Number(expAmount),
@@ -214,12 +215,13 @@ export function WorkTabsPanel({
         paymentMode: expMode,
       }),
     onSuccess: () => {
-      setExpTitle("");
-      setExpAmount("");
+      setExpTitle(""); setExpAmount("");
+      qc.invalidateQueries({ queryKey: ["erp-expenses"] });
+      qc.invalidateQueries({ queryKey: ["work-exp-cats"] });
       onInvalidate();
-      toast.success("Expense recorded");
+      toast.success("Project expense recorded");
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Failed"),
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Failed to record expense"),
   });
 
   if (activeTab === "tasks-list") {
@@ -471,7 +473,7 @@ export function WorkTabsPanel({
               <tr key={ex.id}>
                 <td className="p-2 font-mono font-bold">{ex.expenseCode}</td>
                 <td className="p-2"><strong>{ex.title}</strong><span className="text-muted-foreground ml-1.5">({ex.category?.name || "General"})</span></td>
-                <td className="p-2 font-mono">{String(ex.expenseDate).slice(0, 10)}</td>
+                <td className="p-2 font-mono">{formatDateDMY(ex.expenseDate)}</td>
                 <td className="p-2 text-right font-mono font-bold text-rose-600">₹{Number(ex.amount).toLocaleString("en-IN")}</td>
                 <td className="p-2 text-center"><StatusBadge status={ex.approvalStatus} /></td>
               </tr>

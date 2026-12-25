@@ -21,6 +21,9 @@ import {
 import { apiClient, resolveUploadUrl } from "@/common/utility/apiClient";
 import { KpiCard } from "@/common/components/KpiCard";
 import { DataTable } from "@/common/components/DataTable";
+import { PaginationBar } from "@/common/components/PaginationBar";
+import { useServerTableState } from "@/common/hooks/useServerTableState";
+import { usePaginatedApi } from "@/common/hooks/usePaginatedApi";
 import { StatusBadge } from "@/common/components/StatusBadge";
 import { CardGridSkeleton } from "@/common/components/Skeleton";
 import { Badge } from "@/common/components/ui/badge";
@@ -86,39 +89,26 @@ function matchesRoleBucket(u: DirectoryUserRow, bucket: string): boolean {
 export function UsersDirectoryIndex() {
   const [bucket, setBucket] = useState("ALL");
   const [viewMode, setViewMode] = useState<"cards" | "table">("cards");
-  const [search, setSearch] = useState("");
   const [branchFilter, setBranchFilter] = useState("");
-
-  const { data: users = [], isLoading } = useQuery({
-    queryKey: ["profiles-users-directory"],
-    queryFn: async () => (await apiClient.get<DirectoryUserRow[]>("/api/profiles/users")).data,
+  const tbl = useServerTableState({ defaultLimit: 12 });
+  const { data: usersRes, isLoading, isFetching } = usePaginatedApi<DirectoryUserRow, { totalAll: number; activeStaffCount: number; totalEligible: number; totalPaid: number; activeWorkloads: number }>(
+    ["profiles-users-directory", bucket, branchFilter],
+    "/api/profiles/users",
+    { ...tbl.queryParams, bucket: bucket !== "ALL" ? bucket : undefined, branchId: branchFilter || undefined }
+  );
+  const users = usersRes?.items ?? [];
+  const uSummary = usersRes?.meta.summary;
+  const { data: allBranches = [] } = useQuery({
+    queryKey: ["topbar-branches", "all"],
+    queryFn: async () => (await apiClient.get<Array<{ id: string; name: string; branchCode: string }>>("/api/org/branches", { all: "true" })).data,
   });
-
-  const branchOptions = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const u of users) {
-      if (u.employeeProfile?.branch) map.set(u.employeeProfile.branch.id, `${u.employeeProfile.branch.branchCode} — ${u.employeeProfile.branch.name}`);
-    }
-    return Array.from(map.entries()).map(([id, label]) => ({ id, label }));
-  }, [users]);
-
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return users.filter((u) => {
-      if (!matchesRoleBucket(u, bucket)) return false;
-      if (branchFilter && u.employeeProfile?.branch?.id !== branchFilter) return false;
-      if (q) {
-        const hay = `${u.fullName} ${u.email} ${u.phone || ""} ${u.roleLabel} ${u.employeeProfile?.employeeCode || ""} ${u.employeeProfile?.department?.name || ""} ${u.partnerProfile?.partnerCode || ""}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [users, bucket, branchFilter, search]);
-
-  const activeStaffCount = users.filter((u) => u.isActive && (!u.employeeProfile || u.employeeProfile.employmentStatus === "ACTIVE")).length;
-  const totalEligible = Math.round(users.reduce((s, u) => s + u.earningsRollup.eligible, 0));
-  const totalPaid = Math.round(users.reduce((s, u) => s + u.earningsRollup.paid, 0));
-  const activeWorkloads = users.reduce((s, u) => s + u._count.projectAssignments + u._count.deliverablesAssigned, 0);
+  const branchOptions = useMemo(() => allBranches.map((b) => ({ id: b.id, label: `${b.branchCode} — ${b.name}` })), [allBranches]);
+  const filtered = users;
+  const totalAll = uSummary?.totalAll ?? usersRes?.meta.total ?? users.length;
+  const activeStaffCount = uSummary?.activeStaffCount ?? users.filter((u) => u.isActive && (!u.employeeProfile || u.employeeProfile.employmentStatus === "ACTIVE")).length;
+  const totalEligible = uSummary?.totalEligible ?? Math.round(users.reduce((s, u) => s + u.earningsRollup.eligible, 0));
+  const totalPaid = uSummary?.totalPaid ?? Math.round(users.reduce((s, u) => s + u.earningsRollup.paid, 0));
+  const activeWorkloads = uSummary?.activeWorkloads ?? users.reduce((s, u) => s + u._count.projectAssignments + u._count.deliverablesAssigned, 0);
 
   return (
     <div className="space-y-4">
@@ -142,7 +132,7 @@ export function UsersDirectoryIndex() {
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
-        <KpiCard icon={Users} colorClass="bg-gradient-to-br from-blue-500 to-indigo-600" value={users.length} label="Company Profiles" badgeText={`${activeStaffCount} Active`} badgeTone="blue" />
+        <KpiCard icon={Users} colorClass="bg-gradient-to-br from-blue-500 to-indigo-600" value={totalAll} label="Company Profiles" badgeText={`${activeStaffCount} Active`} badgeTone="blue" />
         <KpiCard icon={FolderKanban} colorClass="bg-gradient-to-br from-violet-500 to-purple-600" value={activeWorkloads} label="Active Work Assignments" badgeText="Projects + Deliverables" badgeTone="purple" />
         <KpiCard icon={ShieldCheck} colorClass="bg-gradient-to-br from-emerald-500 to-teal-600" value={`₹${totalEligible.toLocaleString("en-IN")}`} label="Eligible Commissions" badgeText="Ready for Payout" badgeTone="emerald" />
         <KpiCard icon={Wallet} colorClass="bg-gradient-to-br from-amber-500 to-orange-600" value={`₹${totalPaid.toLocaleString("en-IN")}`} label="Total Commissions Paid" badgeText="Disbursed to Team" badgeTone="amber" />
@@ -157,7 +147,7 @@ export function UsersDirectoryIndex() {
               <button
                 key={rb.id}
                 type="button"
-                onClick={() => setBucket(rb.id)}
+                onClick={() => { setBucket(rb.id); tbl.setPage(1); }}
                 className={`px-2.5 py-1.5 rounded-sm font-bold text-[11.5px] transition-colors cursor-pointer ${
                   active ? "bg-primary text-white shadow-2xs" : "bg-muted/60 text-muted-foreground hover:text-foreground hover:bg-muted"
                 }`}
@@ -170,12 +160,12 @@ export function UsersDirectoryIndex() {
 
         <div className="flex flex-wrap items-center gap-2 ml-auto">
           {branchOptions.length > 0 && (
-            <select value={branchFilter} onChange={(e) => setBranchFilter(e.target.value)} className="inputField w-auto h-8 px-2.5 text-xs font-semibold">
+            <select value={branchFilter} onChange={(e) => { setBranchFilter(e.target.value); tbl.setPage(1); }} className="inputField w-auto h-8 px-2.5 text-xs font-semibold">
               <option value="">All Branches</option>
               {branchOptions.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
             </select>
           )}
-          <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name, role, emp code..." leftIcon={<Search size={13} />} className="h-8 w-52" />
+          <Input value={tbl.search} onChange={(e) => tbl.setSearch(e.target.value)} placeholder="Search name, role, emp code..." leftIcon={<Search size={13} />} className="h-8 w-52" />
         </div>
       </div>
 
@@ -183,6 +173,7 @@ export function UsersDirectoryIndex() {
         <DataTable
           data={filtered}
           isLoading={isLoading}
+          serverPagination={tbl.bindServerPagination(usersRes?.meta, isFetching)}
           exportFilename="team-profiles.csv"
           hideSearch
           columns={[
@@ -323,6 +314,9 @@ export function UsersDirectoryIndex() {
             );
           })}
         </div>
+      )}
+      {viewMode === "cards" && (
+        <PaginationBar page={tbl.page} limit={tbl.limit} total={usersRes?.meta.total ?? filtered.length} totalPages={usersRes?.meta.totalPages} isFetching={isFetching} onPageChange={tbl.setPage} onLimitChange={tbl.setLimit} pageSizeOptions={[9, 12, 24, 48]} />
       )}
     </div>
   );

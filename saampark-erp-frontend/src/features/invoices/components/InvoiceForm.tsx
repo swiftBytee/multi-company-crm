@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useFieldArray, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
-import { Plus, Sparkles, SplitSquareHorizontal, Trash2 } from "lucide-react";
+import { Plus, Save, Send, Sparkles, SplitSquareHorizontal, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient } from "@/common/utility/apiClient";
 import { AppPopup } from "@/common/components/AppPopup";
@@ -77,27 +77,27 @@ export function InvoiceForm({
     queryKey: ["erp-clients", null],
     enabled: visible,
     queryFn: async () =>
-      (await apiClient.get<Array<{ id: string; companyName: string; clientCode: string; state?: string | null; stateCode?: string | null }>>("/api/crm/clients")).data,
+      (await apiClient.get<Array<{ id: string; companyName: string; clientCode: string; state?: string | null; stateCode?: string | null }>>("/api/crm/clients", { all: "true" })).data,
   });
   const { data: users = [] } = useQuery({
     queryKey: ["rbac-users"],
     enabled: visible,
-    queryFn: async () => (await apiClient.get<Array<{ id: string; fullName: string; email: string }>>("/api/rbac/users")).data,
+    queryFn: async () => (await apiClient.get<Array<{ id: string; fullName: string; email: string }>>("/api/rbac/users", { all: "true" })).data,
   });
   const { data: globalServices = [] } = useQuery({
     queryKey: ["erp-services"],
     enabled: visible,
-    queryFn: async () => (await apiClient.get<InvoiceServiceOpt[]>("/api/services")).data,
+    queryFn: async () => (await apiClient.get<InvoiceServiceOpt[]>("/api/services", { all: "true" })).data,
   });
   const { data: globalTasks = [] } = useQuery({
     queryKey: ["srv-tasks"],
     enabled: visible,
-    queryFn: async () => (await apiClient.get<Array<{ id: string; code: string; name: string; defaultUnitLabel: string }>>("/api/services/deliverable-tasks")).data,
+    queryFn: async () => (await apiClient.get<Array<{ id: string; code: string; name: string; defaultUnitLabel: string }>>("/api/services/deliverable-tasks", { all: "true" })).data,
   });
   const { data: categories = [] } = useQuery({
     queryKey: ["srv-categories"],
     enabled: visible,
-    queryFn: async () => (await apiClient.get<Array<{ id: string; name: string; slug: string }>>("/api/services/categories")).data,
+    queryFn: async () => (await apiClient.get<Array<{ id: string; name: string; slug: string }>>("/api/services/categories", { all: "true" })).data,
   });
   const { data: units = [] } = useQuery({
     queryKey: ["org-units"],
@@ -107,10 +107,14 @@ export function InvoiceForm({
   const { data: teams = [] } = useQuery({
     queryKey: ["rbac-teams"],
     enabled: visible,
-    queryFn: async () => (await apiClient.get<Array<{ id: string; name: string }>>("/api/rbac/teams")).data,
+    queryFn: async () => (await apiClient.get<Array<{ id: string; name: string }>>("/api/rbac/teams", { all: "true" })).data,
   });
   const [advSplitAmt, setAdvSplitAmt] = useState<string>("");
   const [remMonthsCount, setRemMonthsCount] = useState<string>("");
+  const [instantMode, setInstantMode] = useState(false);
+  const [showAssigneeBox, setShowAssigneeBox] = useState(false);
+  const submitSendRef = useRef<boolean>(false);
+  const [instantClient, setInstantClient] = useState({ companyName: "", primaryContact: "", phone: "", email: "", dateOfBirth: "", gstin: "", city: "", state: "West Bengal", stateCode: "19" });
 
   const { control, register, handleSubmit, reset, watch, setValue } = useForm<InvoiceFormValues>({
     resolver: zodResolver(invoiceSchema),
@@ -227,6 +231,8 @@ export function InvoiceForm({
       legalRecordId: raw.legalRecordId || editDetail.legalRecord?.id || "",
       autoProvisionDelivery: false,
       dueDate: String(editDetail.dueDate).slice(0, 10),
+      showDueDate: editDetail.showDueDate !== false,
+      sendImmediately: false,
       discountType: editDetail.discountType === "PERCENTAGE" ? "PERCENTAGE" : "FLAT",
       discountValue: Number(editDetail.discountValue || 0),
       notes: editDetail.notes || "",
@@ -512,6 +518,13 @@ export function InvoiceForm({
   // Split billing preset builders
   const splitAllocated = Math.round(splits.reduce((s, sp) => s + Math.max(0, toNum(sp?.amount)), 0) * 100) / 100;
   const splitDelta = Math.round((summary.grand - splitAllocated) * 100) / 100;
+  const showDueDateChecked = Boolean(watch("showDueDate"));
+
+  useEffect(() => {
+    if (splitFields.length > 0 && !showDueDateChecked) {
+      setValue("showDueDate", true);
+    }
+  }, [splitFields.length, showDueDateChecked, setValue]);
 
   const applySplitPreset = (ratios: Array<{ label: string; pct: number; daysOffset: number }>) => {
     if (summary.grand <= 0) {
@@ -531,10 +544,9 @@ export function InvoiceForm({
   };
 
   const onSubmit = async (values: InvoiceFormValues) => {
-    if (!values.primaryCategoryId) {
-      toast.error("Please select an Invoice Category before issuing the invoice.");
-      return;
-    }
+    if (!instantMode && !values.clientId) { toast.error("Select an existing client or switch on Instant New Client."); return; }
+    if (instantMode && (instantClient.companyName.trim().length < 2 || instantClient.primaryContact.trim().length < 1 || instantClient.phone.trim().length < 6)) { toast.error("Enter Company/Client Name, Contact Person & Phone for Instant Billing."); return; }
+    if (!values.primaryCategoryId) { toast.error("Please select an Invoice Category before issuing the invoice."); return; }
     if (summary.grand <= 0) {
       toast.error("Invoice Grand Total must be greater than ₹0 — verify line item rates.");
       return;
@@ -576,6 +588,8 @@ export function InvoiceForm({
             quotationId: normalized.quotationId || null,
             legalRecordId: normalized.legalRecordId || null,
             dueDate: normalized.dueDate,
+            showDueDate: normalized.showDueDate || normalized.paymentSplits.length > 0,
+            sendImmediately: submitSendRef.current,
             discountType: normalized.discountType,
             discountValue: normalized.discountValue,
             notes: normalized.notes || null,
@@ -603,14 +617,20 @@ export function InvoiceForm({
         return;
       }
 
-      const inv = await createMut.mutateAsync(normalized);
+      const inv = await createMut.mutateAsync({
+        ...normalized,
+        showDueDate: normalized.showDueDate || normalized.paymentSplits.length > 0,
+        sendImmediately: submitSendRef.current,
+        clientId: instantMode ? "" : normalized.clientId,
+        instantClient: instantMode ? { companyName: instantClient.companyName.trim(), primaryContact: instantClient.primaryContact.trim(), phone: instantClient.phone.trim(), email: instantClient.email.trim() || null, dateOfBirth: instantClient.dateOfBirth || null, gstin: instantClient.gstin.trim() || null, city: instantClient.city.trim() || null, state: instantClient.state.trim() || null, stateCode: instantClient.stateCode.trim() || null } : null,
+      });
       const extras: string[] = [];
+      if (inv.instantCreatedClient) extras.push(`Client ${inv.instantCreatedClient.clientCode} created + portal emailed`);
+      if (inv.dispatched) extras.push("Bill Sent");
       if (inv.autoCreated?.project) extras.push(`Auto-added Project ${inv.autoCreated.project.projectCode}`);
       if (inv.autoCreated?.engagement) extras.push(`Auto-added DM/Sub ${inv.autoCreated.engagement.engagementCode}`);
       if (inv.autoCreated?.legalRecord) extras.push(`Auto-added Legal ${inv.autoCreated.legalRecord.recordCode}`);
-      toast.success(
-        `Invoice ${inv.invoiceNo} issued (₹${Number(inv.grandTotal).toLocaleString("en-IN")})${extras.length ? ` • ${extras.join(" | ")}` : ""}`
-      );
+      toast.success(`Invoice ${inv.invoiceNo} issued (₹${Number(inv.grandTotal).toLocaleString("en-IN")})${extras.length ? ` • ${extras.join(" | ")}` : ""}`);
       onClose();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : editId ? "Failed to update invoice" : "Failed to create invoice");
@@ -645,8 +665,30 @@ export function InvoiceForm({
             <span className="text-primary">• Grand Total: ₹{summary.grand.toLocaleString("en-IN")}</span>
             {isReferred && <Badge tone="purple">Referral: ₹{summary.refAmt.toFixed(2)}</Badge>}
           </div>
-          <Button onClick={() => formRef.current?.requestSubmit()} isLoading={createMut.isPending || updateMut.isPending} disabled={loadingEdit}>
-            {isEditing ? "Save Full Invoice Changes" : "Issue Invoice"}
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => {
+              submitSendRef.current = false;
+              setValue("sendImmediately", false);
+              formRef.current?.requestSubmit();
+            }}
+            isLoading={createMut.isPending || updateMut.isPending}
+            disabled={loadingEdit}
+          >
+            <Save size={14} /> {isEditing ? "Save Only" : "Save Only"}
+          </Button>
+          <Button
+            type="button"
+            onClick={() => {
+              submitSendRef.current = true;
+              setValue("sendImmediately", true);
+              formRef.current?.requestSubmit();
+            }}
+            isLoading={createMut.isPending || updateMut.isPending}
+            disabled={loadingEdit}
+          >
+            <Send size={14} /> Save &amp; Send
           </Button>
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
         </>
@@ -671,18 +713,15 @@ export function InvoiceForm({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div>
-            <Label required>Client</Label>
-            <FormSearchableSelect
-              name="clientId"
-              control={control}
-              options={clients.map((c) => ({
-                value: c.id,
-                label: c.companyName,
-                badge: c.clientCode,
-                subtitle: c.state ? `${c.state} (GST ${c.stateCode || "—"})` : undefined,
-              }))}
-              placeholder="Search client first..."
-            />
+            <div className="flex items-center justify-between mb-1">
+              <Label required className="mb-0">Client</Label>
+              {!isEditing && <button type="button" onClick={() => setInstantMode((v) => { const next = !v; if (next) setValue("clientId", ""); return next; })} className="text-[11px] font-extrabold text-primary hover:underline cursor-pointer">{instantMode ? "Use Existing Client" : "+ Instant New Client"}</button>}
+            </div>
+            {instantMode ? (
+              <div className="p-2 rounded-lg border border-blue-300 bg-blue-50/60 dark:bg-blue-950/30 text-[11px] font-bold text-blue-700 dark:text-blue-200">Instant Billing: Client + DOB + Portal + Greetings auto-created below.</div>
+            ) : (
+              <FormSearchableSelect name="clientId" control={control} options={clients.map((c) => ({ value: c.id, label: c.companyName, badge: c.clientCode, subtitle: c.state ? `${c.state} (GST ${c.stateCode || "—"})` : undefined }))} placeholder="Search client first..." />
+            )}
           </div>
           <div>
             <Label required>Invoice Category (Required)</Label>
@@ -726,11 +765,22 @@ export function InvoiceForm({
               options={profiles.map((p) => ({ value: p.id, label: p.profileName, badge: `State ${p.stateCode}` }))}
             />
           </div>
-          <div>
-            <Label required>Due Date</Label>
-            <Input type="date" {...register("dueDate")} />
-          </div>
         </div>
+        {instantMode && !isEditing && (
+          <div className="p-3.5 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50/40 dark:bg-blue-950/20 space-y-2.5 text-xs">
+            <p className="font-extrabold text-primary">Instant Client Details (Creates Client + DOB + Activates Portal + Sends Greetings, Password &amp; Bill)</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              <div><Label required>Company / Client Name</Label><Input value={instantClient.companyName} onChange={(e) => setInstantClient((p) => ({ ...p, companyName: e.target.value }))} placeholder="Shree Ganesh Traders" /></div>
+              <div><Label required>Contact Person</Label><Input value={instantClient.primaryContact} onChange={(e) => setInstantClient((p) => ({ ...p, primaryContact: e.target.value }))} placeholder="Subhajit Roy" /></div>
+              <div><Label required>Phone / WhatsApp</Label><Input value={instantClient.phone} onChange={(e) => setInstantClient((p) => ({ ...p, phone: e.target.value }))} placeholder="+919830012345" /></div>
+              <div><Label>Email (For Portal &amp; Bill)</Label><Input type="email" value={instantClient.email} onChange={(e) => setInstantClient((p) => ({ ...p, email: e.target.value }))} placeholder="client@company.com" /></div>
+              <div><Label>Date of Birth (DOB)</Label><Input type="date" value={instantClient.dateOfBirth} onChange={(e) => setInstantClient((p) => ({ ...p, dateOfBirth: e.target.value }))} /></div>
+              <div><Label>GSTIN (Optional)</Label><Input value={instantClient.gstin} onChange={(e) => setInstantClient((p) => ({ ...p, gstin: e.target.value.toUpperCase() }))} placeholder="19ABCDE1234F1Z5" /></div>
+              <div><Label>City</Label><Input value={instantClient.city} onChange={(e) => setInstantClient((p) => ({ ...p, city: e.target.value }))} placeholder="Kolkata" /></div>
+              <div><Label>State</Label><Input value={instantClient.state} onChange={(e) => setInstantClient((p) => ({ ...p, state: e.target.value }))} placeholder="West Bengal" /></div>
+            </div>
+          </div>
+        )}
 
         {/* Step 2: Multi-Source Billing Selector */}
         <SectionHeading title="2. What Are You Billing For? (Links Existing or Auto-Creates Delivery Module)" />
@@ -775,29 +825,17 @@ export function InvoiceForm({
                 Auto-create delivery record if not already linked (Website/App/Software → <strong>Projects</strong>, Digital Marketing/Cloud → <strong>Subscriptions</strong>, ITR/GST/License → <strong>Legal Services</strong>)
               </span>
             </label>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-2.5 rounded-sm bg-surface border border-border">
-              <div>
-                <Label>Assign Delivery Task / Project To (Staff — Shows on Their Screen)</Label>
-                <FormSearchableSelect
-                  name="deliveryAssigneeUserId"
-                  control={control}
-                  options={users.map((u) => ({ value: u.id, label: u.fullName, subtitle: u.email }))}
-                  placeholder="Pick responsible staff member..."
-                />
-              </div>
-              <div>
-                <Label>Or Assign To Team Pod</Label>
-                <FormSearchableSelect
-                  name="deliveryAssigneeTeamId"
-                  control={control}
-                  options={teams.map((t) => ({ value: t.id, label: t.name }))}
-                  placeholder="Optional team pod..."
-                />
-              </div>
-              <div>
-                <Label>Service / Plan Start Date (Can Be Future)</Label>
-                <Input type="date" {...register("serviceStartDate")} />
-              </div>
+            <div className="space-y-2">
+              <Button type="button" size="sm" variant="secondary" onClick={() => setShowAssigneeBox((v) => !v)}>
+                {showAssigneeBox ? "Hide Delivery Assignment (Staff / Team Pod)" : "Assign Delivery Task / Project To (Staff / Team Pod)"}
+              </Button>
+              {showAssigneeBox && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-2.5 rounded-xl bg-surface border border-border">
+                  <div><Label>Assign Delivery Task / Project To (Staff — Shows on Their Screen)</Label><FormSearchableSelect name="deliveryAssigneeUserId" control={control} options={users.map((u) => ({ value: u.id, label: u.fullName, subtitle: u.email }))} placeholder="Pick responsible staff member..." /></div>
+                  <div><Label>Or Assign To Team Pod</Label><FormSearchableSelect name="deliveryAssigneeTeamId" control={control} options={teams.map((t) => ({ value: t.id, label: t.name }))} placeholder="Optional team pod..." /></div>
+                  <div><Label>Service / Plan Start Date (Can Be Future)</Label><Input type="date" {...register("serviceStartDate")} /></div>
+                </div>
+              )}
             </div>
           </div>
           )}
@@ -1136,6 +1174,27 @@ export function InvoiceForm({
             </div>
           </div>
         )}
+
+        {/* Bottom of Section 4: Schedule Due Date when Not Fully Paid / EMI / Split (#17) */}
+        <div className="p-3 border border-border rounded-xl bg-muted/20 space-y-2.5 text-xs">
+          <label className="inline-flex items-center gap-2 font-bold text-foreground cursor-pointer">
+            <input
+              type="checkbox"
+              {...register("showDueDate")}
+              className="accent-primary"
+            />
+            <span>Not Fully Paid / Schedule Due Date (Show Due Date on Invoice)</span>
+            {splitFields.length > 0 && (
+              <Badge tone="blue">Auto-enabled for {splitFields.length} split / EMI schedule(s)</Badge>
+            )}
+          </label>
+          {(showDueDateChecked || splitFields.length > 0) && (
+            <div className="max-w-xs pt-1">
+              <Label required>Payment Due Date</Label>
+              <Input type="date" {...register("dueDate")} />
+            </div>
+          )}
+        </div>
 
         {/* Step 5: Referral Controls */}
         <SectionHeading title="5. Referral / Partner Commission Controls" />

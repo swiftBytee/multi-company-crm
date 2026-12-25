@@ -1,6 +1,7 @@
 import { IdCardStatus, VerifiableDocType } from "@prisma/client";
 import { asyncHandler } from "../../shared/asyncHandler";
 import { sendSuccess } from "../../shared/response";
+import { buildDateRangeFilter, parsePagination, pickOrderBy, sendPaginated } from "../../shared/pagination";
 import { AppError } from "../../shared/errors";
 import { nextDocumentNumber } from "../../shared/finance";
 import { getFinancialYear } from "../../shared/date";
@@ -376,12 +377,16 @@ export const listPublicVerify = asyncHandler(async (req, res) => {
 
 // --- Full-Time Employee ID Cards ---
 export const listIdCards = asyncHandler(async (req, res) => {
-  const rows = await req.tenantDb.employeeIdCard.findMany({
-    where: req.query.employeeId ? { employeeId: String(req.query.employeeId) } : {},
-    include: { employee: { include: { user: { select: { fullName: true, email: true, avatarUrl: true } }, branch: { select: { name: true } } } } },
-    orderBy: { createdAt: "desc" },
-  });
-  return sendSuccess(res, rows);
+  const p = parsePagination(req, { defaultLimit: 12 });
+  const where = {
+    ...(req.query.employeeId ? { employeeId: String(req.query.employeeId) } : {}),
+    ...(p.search ? { OR: [{ cardNumber: { contains: p.search } }, { employee: { user: { fullName: { contains: p.search } } } }] } : {}),
+  };
+  const [rows, total] = await Promise.all([
+    req.tenantDb.employeeIdCard.findMany({ where, include: { employee: { include: { user: { select: { fullName: true, email: true, avatarUrl: true } }, branch: { select: { name: true } } } } }, orderBy: { createdAt: "desc" }, skip: p.skip, take: p.take }),
+    req.tenantDb.employeeIdCard.count({ where }),
+  ]);
+  return sendPaginated(res, rows, total, p);
 });
 
 export const getIdCards = asyncHandler(async (req, res) => {
@@ -406,10 +411,15 @@ export const getIdCards = asyncHandler(async (req, res) => {
     select: { billingEntityName: true, brandTitle: true, invoiceLogoUrl: true, signatureImageUrl: true, companyStampUrl: true, authorizedSignatory: true, supportPhone: true, websiteUrl: true, addressLine: true },
   });
 
+  const designTemplate = card.templateId
+    ? await req.tenantDb.idCardDesignTemplate.findUnique({ where: { id: card.templateId } })
+    : null;
+
   const verifyUrl = await buildVerifyUrl(req.tenantDb, "EMPLOYEE_ID_CARD", card.cardNumber, card.publicVerifyToken);
   const qrDataUrl = await generateQrDataUrl(verifyUrl);
   return sendSuccess(res, {
     ...card,
+    designTemplate,
     issuerBrand: {
       companyName: billingProfile?.billingEntityName || req.tenantInfo?.legalName || req.tenantInfo?.name || "Saampark",
       brandTitle: billingProfile?.brandTitle || null,
@@ -427,6 +437,48 @@ export const getIdCards = asyncHandler(async (req, res) => {
   });
 });
 
+async function saveIdCardDesignTemplate(
+  db: any,
+  branchId: string,
+  existingTemplateId: string | null,
+  designConfig: Record<string, any> | undefined,
+  cardNumber: string
+): Promise<string | null> {
+  if (!designConfig) return existingTemplateId;
+  const payload = {
+    branchId,
+    templateName: `Card Design - ${cardNumber}`,
+    cardOrientation: designConfig.cardOrientation || "VERTICAL",
+    frontThemeJson: {
+      accentColorHex: designConfig.accentColorHex || "#0f2347",
+      headerTitle: designConfig.headerTitle || "",
+      headerSubtitle: designConfig.headerSubtitle || "",
+      footerNote: designConfig.footerNote || "",
+      customLogoUrl: designConfig.customLogoUrl || null,
+      customFields: Array.isArray(designConfig.customFields) ? designConfig.customFields.filter((f: any) => f.side !== "BACK") : [],
+      showBloodGroup: designConfig.showBloodGroup ?? true,
+      showDepartment: designConfig.showDepartment ?? true,
+      showValidUntil: designConfig.showValidUntil ?? true,
+      showQrCode: designConfig.showQrCode ?? true,
+    },
+    backThemeJson: {
+      backInstructions: designConfig.backInstructions || "",
+      backAddress: designConfig.backAddress || "",
+      customFields: Array.isArray(designConfig.customFields) ? designConfig.customFields.filter((f: any) => f.side === "BACK") : [],
+    },
+    emergencyHelpline: designConfig.emergencyHelpline ?? null,
+    authorizedSignatory: designConfig.authorizedSignatory ?? null,
+    signatureImageUrl: designConfig.signatureImageUrl ?? null,
+    isDefault: false,
+  };
+  if (existingTemplateId) {
+    await db.idCardDesignTemplate.update({ where: { id: existingTemplateId }, data: payload });
+    return existingTemplateId;
+  }
+  const created = await db.idCardDesignTemplate.create({ data: payload });
+  return created.id;
+}
+
 export const issueIdCards = asyncHandler(async (req, res) => {
   const emp = await req.tenantDb.employeeProfile.findUnique({
     where: { id: req.body.employeeId },
@@ -442,20 +494,21 @@ export const issueIdCards = asyncHandler(async (req, res) => {
   const cardNumber = await nextDocumentNumber(req.tenantDb, { docType: "ID_CARD", prefix: "ID", financialYear: fy, branchId: emp.branchId });
   const prevActive = await req.tenantDb.employeeIdCard.findMany({ where: { employeeId: emp.id, status: IdCardStatus.ACTIVE } });
   const versionNo = prevActive.length > 0 ? Math.max(...prevActive.map((c) => c.versionNo)) + 1 : 1;
+  const templateId = await saveIdCardDesignTemplate(req.tenantDb, emp.branchId, req.body.templateId ?? null, req.body.designConfig, cardNumber);
 
   const card = await req.tenantDb.$transaction(async (tx) => {
     await tx.employeeIdCard.updateMany({ where: { employeeId: emp.id, status: IdCardStatus.ACTIVE }, data: { status: IdCardStatus.SUPERSEDED } });
     const created = await tx.employeeIdCard.create({
       data: {
         employeeId: emp.id,
-        templateId: req.body.templateId ?? null,
+        templateId,
         cardNumber,
         versionNo,
-        holderPhotoUrl: emp.user.avatarUrl ?? null,
-        designationLabel: emp.designation?.title ?? emp.employeeCategory,
-        departmentLabel: emp.department?.name ?? null,
-        bloodGroup: emp.bloodGroup ?? null,
-        emergencyPhone: emp.emergencyContact ?? null,
+        holderPhotoUrl: req.body.holderPhotoUrl ?? emp.user.avatarUrl ?? null,
+        designationLabel: req.body.designationLabel || emp.designation?.title || emp.employeeCategory,
+        departmentLabel: req.body.departmentLabel !== undefined ? req.body.departmentLabel : (emp.department?.name ?? null),
+        bloodGroup: req.body.bloodGroup !== undefined ? req.body.bloodGroup : (emp.bloodGroup ?? null),
+        emergencyPhone: req.body.emergencyPhone !== undefined ? req.body.emergencyPhone : (emp.emergencyContact ?? null),
         validUntil: req.body.validUntil ? new Date(req.body.validUntil) : null,
         issuedById: req.user!.sub,
       },
@@ -480,6 +533,48 @@ export const issueIdCards = asyncHandler(async (req, res) => {
   return sendSuccess(res, { ...card, verifyUrl, qrDataUrl }, "Employee ID card issued", 201);
 });
 
+export const updateIdCards = asyncHandler(async (req, res) => {
+  const existing = await req.tenantDb.employeeIdCard.findUnique({
+    where: { id: req.params.id },
+    include: { employee: { include: { user: true } } },
+  });
+  if (!existing) throw new AppError(404, "Employee ID card not found");
+
+  const templateId = await saveIdCardDesignTemplate(
+    req.tenantDb,
+    existing.employee.branchId,
+    existing.templateId ?? null,
+    req.body.designConfig,
+    existing.cardNumber
+  );
+
+  const updated = await req.tenantDb.employeeIdCard.update({
+    where: { id: existing.id },
+    data: {
+      templateId,
+      ...(req.body.holderPhotoUrl !== undefined ? { holderPhotoUrl: req.body.holderPhotoUrl } : {}),
+      ...(req.body.designationLabel !== undefined ? { designationLabel: req.body.designationLabel } : {}),
+      ...(req.body.departmentLabel !== undefined ? { departmentLabel: req.body.departmentLabel } : {}),
+      ...(req.body.bloodGroup !== undefined ? { bloodGroup: req.body.bloodGroup } : {}),
+      ...(req.body.emergencyPhone !== undefined ? { emergencyPhone: req.body.emergencyPhone } : {}),
+      ...(req.body.validUntil !== undefined ? { validUntil: req.body.validUntil ? new Date(req.body.validUntil) : null } : {}),
+    },
+  });
+
+  await req.tenantDb.publicQrDocument.updateMany({
+    where: { verifyToken: existing.publicVerifyToken },
+    data: {
+      metaSummaryJson: {
+        designation: updated.designationLabel,
+        department: updated.departmentLabel,
+        employeeCode: existing.employee.employeeCode,
+      },
+    },
+  });
+
+  return sendSuccess(res, updated, "Employee ID card updated");
+});
+
 export const revokeIdCards = asyncHandler(async (req, res) => {
   const card = await req.tenantDb.employeeIdCard.update({
     where: { id: req.params.id },
@@ -494,16 +589,23 @@ export const revokeIdCards = asyncHandler(async (req, res) => {
 
 // --- Client Service / Product Delivery Certificates (Printable Decorated + Live QR) ---
 export const listCertificates = asyncHandler(async (req, res) => {
+  const p = parsePagination(req, { defaultLimit: 15, defaultSortBy: "issuedDate" });
   const clientIdFilter = req.user!.linkedClientId
     ? req.user!.linkedClientId
     : req.query.clientId
       ? String(req.query.clientId)
       : undefined;
-  const rows = await req.tenantDb.clientCertificate.findMany({
-    where: clientIdFilter ? { clientId: clientIdFilter } : {},
-    include: { client: { select: { id: true, clientCode: true, companyName: true, city: true, state: true } } },
-    orderBy: { issuedDate: "desc" },
-  });
+  const dateRange = buildDateRangeFilter(p);
+  const where = {
+    ...(clientIdFilter ? { clientId: clientIdFilter } : {}),
+    ...(dateRange ? { issuedDate: dateRange } : {}),
+    ...(p.search ? { OR: [{ certificateNo: { contains: p.search } }, { certificateTitle: { contains: p.search } }, { awardedForSummary: { contains: p.search } }, { recipientName: { contains: p.search } }, { client: { companyName: { contains: p.search } } }] } : {}),
+  };
+  const orderBy = pickOrderBy(p, ["issuedDate", "certificateNo", "status"], { issuedDate: "desc" });
+  const [rows, total] = await Promise.all([
+    req.tenantDb.clientCertificate.findMany({ where, include: { client: { select: { id: true, clientCode: true, companyName: true, city: true, state: true } } }, orderBy, skip: p.skip, take: p.take }),
+    req.tenantDb.clientCertificate.count({ where }),
+  ]);
 
   const projectIds = Array.from(new Set(rows.map((r) => r.projectId).filter(Boolean))) as string[];
   const engagementIds = Array.from(new Set(rows.map((r) => r.engagementId).filter(Boolean))) as string[];
@@ -523,13 +625,15 @@ export const listCertificates = asyncHandler(async (req, res) => {
   const projMap = new Map(projects.map((p) => [p.id, p]));
   const engMap = new Map(engagements.map((e) => [e.id, e]));
 
-  return sendSuccess(
+  return sendPaginated(
     res,
     rows.map((r) => ({
       ...r,
       linkedProject: r.projectId ? projMap.get(r.projectId) ?? null : null,
       linkedEngagement: r.engagementId ? engMap.get(r.engagementId) ?? null : null,
-    }))
+    })),
+    total,
+    p
   );
 });
 
@@ -666,10 +770,13 @@ export const revokeCertificates = asyncHandler(async (req, res) => {
 });
 
 export const listLetters = asyncHandler(async (req, res) => {
-  return sendSuccess(res, await req.tenantDb.officialLetter.findMany({
-    orderBy: { issuedDate: "desc" },
-    take: 100,
-  }));
+  const p = parsePagination(req, { defaultLimit: 15 });
+  const where = p.search ? { OR: [{ letterNo: { contains: p.search } }, { recipientName: { contains: p.search } }, { subject: { contains: p.search } }] } : {};
+  const [rows, total] = await Promise.all([
+    req.tenantDb.officialLetter.findMany({ where, orderBy: { issuedDate: "desc" }, skip: p.skip, take: p.take }),
+    req.tenantDb.officialLetter.count({ where }),
+  ]);
+  return sendPaginated(res, rows, total, p);
 });
 
 export const getLettersById = asyncHandler(async (req, res) => {
@@ -734,9 +841,10 @@ export const createLetters = asyncHandler(async (req, res) => {
 
 // --- QR Scan Logs ---
 export const listQrLogs = asyncHandler(async (req, res) => {
-  return sendSuccess(res, await req.tenantDb.qrScanLog.findMany({
-    include: { qrDocument: { select: { docType: true, documentNumber: true, holderName: true, statusLabel: true } } },
-    orderBy: { scannedAt: "desc" },
-    take: 100,
-  }));
+  const p = parsePagination(req, { defaultLimit: 15 });
+  const [rows, total] = await Promise.all([
+    req.tenantDb.qrScanLog.findMany({ include: { qrDocument: { select: { docType: true, documentNumber: true, holderName: true, statusLabel: true } } }, orderBy: { scannedAt: "desc" }, skip: p.skip, take: p.take }),
+    req.tenantDb.qrScanLog.count(),
+  ]);
+  return sendPaginated(res, rows, total, p);
 });

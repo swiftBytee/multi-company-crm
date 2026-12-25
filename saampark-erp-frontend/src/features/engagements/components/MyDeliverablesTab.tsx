@@ -4,11 +4,15 @@ import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { Badge } from "@/common/components/ui/badge";
 import { CardGridSkeleton } from "@/common/components/Skeleton";
+import { PaginationBar } from "@/common/components/PaginationBar";
+import { useServerTableState } from "@/common/hooks/useServerTableState";
 import { DeliverableProgressCard } from "./DeliverableProgressCard";
-import { useMyDeliverables } from "../hooks/useEngagements";
+import { usePaginatedMyDeliverables } from "../hooks/useEngagements";
 
 export function MyDeliverablesTab() {
-  const { data = [], isLoading } = useMyDeliverables();
+  const tbl = useServerTableState({ defaultLimit: 12 });
+  const { data: res, isLoading, isFetching } = usePaginatedMyDeliverables(tbl.queryParams);
+  const data = res?.items ?? [];
 
   if (isLoading) {
     return <CardGridSkeleton count={3} cols={2} />;
@@ -47,6 +51,7 @@ export function MyDeliverablesTab() {
           }
         />
       ))}
+      <PaginationBar page={tbl.page} limit={tbl.limit} total={res?.meta.total ?? data.length} totalPages={res?.meta.totalPages} isFetching={isFetching} onPageChange={tbl.setPage} onLimitChange={tbl.setLimit} />
     </div>
   );
 }

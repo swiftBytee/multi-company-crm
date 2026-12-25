@@ -8,6 +8,8 @@ import { toast } from "sonner";
 import { apiClient } from "@/common/utility/apiClient";
 import { AppPopup } from "@/common/components/AppPopup";
 import { DataTable } from "@/common/components/DataTable";
+import { useServerTableState } from "@/common/hooks/useServerTableState";
+import { usePaginatedApi } from "@/common/hooks/usePaginatedApi";
 import { RowActions } from "@/common/components/RowActions";
 import { SearchableSelect } from "@/common/components/SearchableSelect";
 import { Badge } from "@/common/components/ui/badge";
@@ -69,20 +71,18 @@ export function SecretsVaultIndex() {
     notes: "",
   });
 
-  const { data: records = [], isLoading } = useQuery({
-    queryKey: ["erp-secret-vault"],
-    enabled: isSuperAdmin,
-    queryFn: async () => (await apiClient.get<VaultRow[]>("/api/vault")).data,
-  });
+  const tbl = useServerTableState({ defaultLimit: 15, defaultSortBy: "updatedAt" });
+  const { data: vaultRes, isLoading, isFetching } = usePaginatedApi<VaultRow>(["erp-secret-vault"], "/api/vault", tbl.queryParams, { enabled: isSuperAdmin });
+  const records = vaultRes?.items ?? [];
   const { data: projects = [] } = useQuery({
-    queryKey: ["erp-projects-mini"],
+    queryKey: ["erp-projects-mini", "all"],
     enabled: isSuperAdmin && modalOpen,
-    queryFn: async () => (await apiClient.get<Array<{ id: string; projectCode: string; title: string }>>("/api/projects")).data,
+    queryFn: async () => (await apiClient.get<Array<{ id: string; projectCode: string; title: string }>>("/api/projects", { all: "true" })).data,
   });
   const { data: clients = [] } = useQuery({
-    queryKey: ["erp-clients", null],
+    queryKey: ["erp-clients", "all"],
     enabled: isSuperAdmin && modalOpen,
-    queryFn: async () => (await apiClient.get<Array<{ id: string; clientCode: string; companyName: string }>>("/api/crm/clients")).data,
+    queryFn: async () => (await apiClient.get<Array<{ id: string; clientCode: string; companyName: string }>>("/api/crm/clients", { all: "true" })).data,
   });
 
   const saveMut = useMutation({
@@ -278,10 +278,11 @@ export function SecretsVaultIndex() {
         columns={columns}
         data={records}
         isLoading={isLoading}
+        serverPagination={tbl.bindServerPagination(vaultRes?.meta, isFetching)}
         dateFieldKey="updatedAt"
         exportFilename="vault-metadata-index.csv"
         quickFilters={[
-          { id: "cat", label: "Categories", options: VAULT_CATEGORIES.map((c) => ({ value: c, label: c.replaceAll("_", " ") })), predicate: (r, val) => r.category === val },
+          { id: "category", label: "Categories", options: VAULT_CATEGORIES.map((c) => ({ value: c, label: c.replaceAll("_", " ") })) },
         ]}
         searchPlaceholder="Search title, platform, mail ID, project, tags..."
       />

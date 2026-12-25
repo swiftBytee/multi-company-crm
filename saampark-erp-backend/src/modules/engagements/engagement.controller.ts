@@ -2,6 +2,7 @@ import { z } from "zod";
 import { BillingCycleUnit, BillingTaxType, CommissionBasis, DeliverableFrequency, DeliverableItemStatus, EarningSourceType, EarningStatus, EngagementStatus, InstallmentStatus, PayoutType, Prisma } from "@prisma/client";
 import { asyncHandler } from "../../shared/asyncHandler";
 import { sendSuccess } from "../../shared/response";
+import { buildDateRangeFilter, mergeDateRanges, paginateArray, parsePagination, sendPaginated } from "../../shared/pagination";
 import { AppError } from "../../shared/errors";
 import { addCycles } from "../../shared/date";
 import { nextDocumentNumber, round2 } from "../../shared/finance";
@@ -11,74 +12,148 @@ import { syncEngagementReminders } from "../../core/reminders/reminder.service";
 import { serializeDeliverableProofs } from "./engagement.service";
 
 export const listAll = asyncHandler(async (req, res) => {
+  const p = parsePagination(req, { defaultLimit: 15, defaultSortBy: "createdAt" });
   const branchWhere = req.user!.linkedClientId ? {} : await buildBranchScopeWhere(req);
-  return sendSuccess(res, await req.tenantDb.serviceEngagement.findMany({
-    where: {
-      deletedAt: null,
-      ...branchWhere,
-      ...(req.user!.linkedClientId ? { clientId: req.user!.linkedClientId } : {}),
-      ...(req.query.clientId ? { clientId: String(req.query.clientId) } : {}),
-    ...(parseFinancialYearRange(req.query.financialYear ? String(req.query.financialYear) : null) ? { serviceStartDate: parseFinancialYearRange(String(req.query.financialYear))! } : {}),
-    },
-    include: {
-      client: { select: { id: true, companyName: true } },
-      service: { select: { id: true, code: true, name: true, category: { select: { id: true, name: true, slug: true } } } },
-      plan: { select: { id: true, name: true } },
-      installments: { orderBy: { installmentNo: "asc" } },
-      serviceCycles: {
-        include: {
-          deliverables: {
-            include: {
-              assignedToUser: { select: { id: true, fullName: true, email: true } },
-              assignedTeam: { select: { id: true, name: true } },
-            },
-          },
-          commissionVerification: {
-            include: { verifiedBy: { select: { id: true, fullName: true } } },
+  const fyRange = parseFinancialYearRange(req.query.financialYear ? String(req.query.financialYear) : null);
+  const dateRange = mergeDateRanges(fyRange, buildDateRangeFilter(p));
+  const track = String(req.query.track || "").toLowerCase();
+  const healthFilter = String(req.query.health || "").toUpperCase();
+  const assigneeFilter = String(req.query.assignee || "").trim().toLowerCase();
+
+  const where = {
+    deletedAt: null,
+    ...branchWhere,
+    ...(req.user!.linkedClientId ? { clientId: req.user!.linkedClientId } : {}),
+    ...(req.query.clientId ? { clientId: String(req.query.clientId) } : {}),
+    ...(req.query.status ? { status: String(req.query.status) as EngagementStatus } : {}),
+    ...(dateRange ? { serviceStartDate: dateRange } : {}),
+    ...(p.search
+      ? {
+          OR: [
+            { engagementCode: { contains: p.search } },
+            { client: { companyName: { contains: p.search } } },
+            { service: { name: { contains: p.search } } },
+            { plan: { name: { contains: p.search } } },
+          ],
+        }
+      : {}),
+  };
+
+  const includeShape = {
+    client: { select: { id: true, companyName: true } },
+    service: { select: { id: true, code: true, name: true, category: { select: { id: true, name: true, slug: true } } } },
+    plan: { select: { id: true, name: true } },
+    installments: { orderBy: { installmentNo: "asc" as const } },
+    serviceCycles: {
+      include: {
+        deliverables: {
+          include: {
+            assignedToUser: { select: { id: true, fullName: true, email: true } },
+            assignedTeam: { select: { id: true, name: true } },
           },
         },
-        orderBy: { cycleNumber: "asc" },
+        commissionVerification: {
+          include: { verifiedBy: { select: { id: true, fullName: true } } },
+        },
       },
-      commissionAllocations: { include: { user: { select: { id: true, fullName: true } } } },
+      orderBy: { cycleNumber: "asc" as const },
     },
+    commissionAllocations: { include: { user: { select: { id: true, fullName: true } } } },
+  };
+
+  const allRows = await req.tenantDb.serviceEngagement.findMany({
+    where,
+    include: includeShape,
     orderBy: { createdAt: "desc" },
-  }));
+  });
+
+  const isDm = (eng: (typeof allRows)[number]) => {
+    const meta = eng.domainOrServerMeta && typeof eng.domainOrServerMeta === "object" ? (eng.domainOrServerMeta as Record<string, unknown>) : null;
+    if (meta?.isComplimentary === true) return false;
+    const slug = (eng.service.category?.slug || "").toLowerCase();
+    const catName = (eng.service.category?.name || "").toLowerCase();
+    const srvName = (eng.service.name || "").toLowerCase();
+    if (["domain-service", "cloud-service", "maintenance-service", "cloud-and-maintenance-service"].includes(slug) || /domain|hosting|server|ssl|amc|maintenance/.test(srvName)) {
+      return false;
+    }
+    return slug === "digital-marketing" || catName.includes("digital marketing") || /digital\s*marketing|seo|smm|meta\s*ads|google\s*ads|social\s*media|digital\s*ads/.test(srvName);
+  };
+
+  const dmCount = allRows.filter(isDm).length;
+  const retainerCount = allRows.length - dmCount;
+
+  const filtered = allRows.filter((eng) => {
+    if (track === "digital-marketing" && !isDm(eng)) return false;
+    if (track === "retainers" && isDm(eng)) return false;
+    const allDels = eng.serviceCycles.flatMap((c) => c.deliverables);
+    const assignees = Array.from(new Set(allDels.map((d) => d.assignedToUser?.fullName || (d.assignedTeam ? `Team: ${d.assignedTeam.name}` : null)).filter(Boolean) as string[]));
+    if (assigneeFilter && !assignees.some((a) => a.toLowerCase() === assigneeFilter)) return false;
+    if (healthFilter) {
+      const targetSum = allDels.reduce((s, d) => s + d.targetCount, 0);
+      const verifiedCycles = eng.serviceCycles.filter((c) => c.commissionVerification?.isVerified).length;
+      const openCycle = eng.serviceCycles.find((c) => !c.commissionVerification?.isVerified) ?? eng.serviceCycles[eng.serviceCycles.length - 1];
+      const acDels = openCycle?.deliverables ?? [];
+      const acTarget = acDels.reduce((s, d) => s + d.targetCount, 0);
+      const acDone = acDels.reduce((s, d) => s + Math.min(d.completedCount, d.targetCount), 0);
+      const hasReady = eng.serviceCycles.some((c) => !c.commissionVerification?.isVerified && c.deliverables.length > 0 && c.deliverables.every((d) => d.completedCount >= d.targetCount && d.status === "COMPLETED"));
+      const hasOverdue = openCycle ? !openCycle.commissionVerification?.isVerified && new Date(openCycle.periodEnd).getTime() < Date.now() && acDone < acTarget : false;
+      let h = "ON_TRACK";
+      if (eng.serviceCycles.length > 0 && verifiedCycles === eng.serviceCycles.length) h = "COMPLETED";
+      else if (hasReady) h = "READY_TO_VERIFY";
+      else if (hasOverdue) h = "OVERDUE";
+      else if (assignees.length === 0 && targetSum > 0) h = "AT_RISK";
+      if (h !== healthFilter) return false;
+    }
+    return true;
+  });
+
+  const { items, total } = paginateArray(filtered, p);
+  return sendPaginated(res, items, total, p, {
+    summary: { allCount: allRows.length, dmCount, retainerCount },
+  });
 });
 
 // Digital Marketing / Recurring Worker Screen: "My Assigned Deliverables"
 export const listMyDeliverables = asyncHandler(async (req, res) => {
+  const p = parsePagination(req, { defaultLimit: 15 });
   const userTeams = await req.tenantDb.teamMember.findMany({ where: { userId: req.user!.sub }, select: { teamId: true } });
   const teamIds = userTeams.map((t) => t.teamId);
-  const rows = await req.tenantDb.cycleDeliverable.findMany({
-    where: {
-      OR: [
-        { assignedToUserId: req.user!.sub },
-        ...(teamIds.length ? [{ assignedTeamId: { in: teamIds } }] : []),
-      ],
-    },
-    include: {
-      assignedToUser: { select: { id: true, fullName: true } },
-      assignedTeam: { select: { id: true, name: true } },
-      cycle: {
-        include: {
-          commissionVerification: true,
-          engagement: {
-            include: {
-              client: { select: { id: true, clientCode: true, companyName: true } },
-              service: { select: { id: true, name: true } },
-              plan: { select: { id: true, name: true } },
+  const where = {
+    OR: [
+      { assignedToUserId: req.user!.sub },
+      ...(teamIds.length ? [{ assignedTeamId: { in: teamIds } }] : []),
+    ],
+  };
+  const [rows, total] = await Promise.all([
+    req.tenantDb.cycleDeliverable.findMany({
+      where,
+      include: {
+        assignedToUser: { select: { id: true, fullName: true } },
+        assignedTeam: { select: { id: true, name: true } },
+        cycle: {
+          include: {
+            commissionVerification: true,
+            engagement: {
+              include: {
+                client: { select: { id: true, clientCode: true, companyName: true } },
+                service: { select: { id: true, name: true } },
+                plan: { select: { id: true, name: true } },
+              },
             },
           },
         },
+        logs: {
+          include: { completedBy: { select: { id: true, fullName: true } } },
+          orderBy: { loggedAt: "desc" },
+        },
       },
-      logs: {
-        include: { completedBy: { select: { id: true, fullName: true } } },
-        orderBy: { loggedAt: "desc" },
-      },
-    },
-    orderBy: [{ status: "asc" }, { dueDate: "asc" }],
-  });
-  return sendSuccess(res, rows);
+      orderBy: [{ status: "asc" }, { dueDate: "asc" }],
+      skip: p.skip,
+      take: p.take,
+    }),
+    req.tenantDb.cycleDeliverable.count({ where }),
+  ]);
+  return sendPaginated(res, rows, total, p);
 });
 
 // Full Client Recurring Progress Detail Page endpoint (all cycles, deliverables, assignees, proof logs, installments & invoices)

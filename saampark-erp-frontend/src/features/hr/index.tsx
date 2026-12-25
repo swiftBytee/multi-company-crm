@@ -3,10 +3,14 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Edit3, Plus, UserCheck, X } from "lucide-react";
+import { Check, Edit3, Plus, UserCheck, UserPlus, X } from "lucide-react";
+import { CreateUserKycModal } from "@/features/rbac/components/CreateUserKycModal";
 import { toast } from "sonner";
 import { apiClient } from "@/common/utility/apiClient";
 import { Tabs } from "@/common/components/Tabs";
+import { PaginationBar } from "@/common/components/PaginationBar";
+import { useServerTableState } from "@/common/hooks/useServerTableState";
+import { usePaginatedApi } from "@/common/hooks/usePaginatedApi";
 import { AppPopup } from "@/common/components/AppPopup";
 import { SearchableSelect } from "@/common/components/SearchableSelect";
 import { StatusBadge } from "@/common/components/StatusBadge";
@@ -33,18 +37,26 @@ export function HrIndex() {
   const [tab, setTab] = useState("employees");
   const [empSearch, setEmpSearch] = useState("");
 
-  const { data: employees = [] } = useQuery({ queryKey: ["hr-employees"], queryFn: async () => (await apiClient.get<EmpRow[]>("/api/hr/employees")).data });
+  const empTbl = useServerTableState({ defaultLimit: 15 });
+  const leaveTbl = useServerTableState({ defaultLimit: 15 });
+  const advTbl = useServerTableState({ defaultLimit: 15 });
+  const { data: empRes, isFetching: fetchingEmp } = usePaginatedApi<EmpRow>(["hr-employees"], "/api/hr/employees", empTbl.queryParams);
+  const { data: allEmployees = [] } = useQuery({ queryKey: ["hr-employees", "all"], queryFn: async () => (await apiClient.get<EmpRow[]>("/api/hr/employees", { all: "true" })).data });
   const { data: depts = [] } = useQuery({ queryKey: ["hr-depts"], queryFn: async () => (await apiClient.get<Array<{ id: string; name: string; code: string; designations: Array<{ id: string; title: string }> }>>("/api/hr/departments")).data });
   const { data: shifts = [] } = useQuery({ queryKey: ["hr-shifts"], queryFn: async () => (await apiClient.get<Array<{ id: string; name: string; startTime: string; endTime: string }>>("/api/hr/shifts")).data });
   const { data: holidays = [] } = useQuery({ queryKey: ["hr-holidays"], queryFn: async () => (await apiClient.get<Array<{ id: string; title: string; holidayDate: string; isOptional: boolean }>>("/api/hr/holidays")).data });
-  const { data: leaves = [] } = useQuery({ queryKey: ["hr-leaves"], queryFn: async () => (await apiClient.get<LeaveRow[]>("/api/hr/leaves")).data });
+  const { data: leavesRes, isFetching: fetchingLeaves } = usePaginatedApi<LeaveRow>(["hr-leaves"], "/api/hr/leaves", leaveTbl.queryParams);
   const { data: leaveTypes = [] } = useQuery({ queryKey: ["hr-leave-types"], queryFn: async () => (await apiClient.get<Array<{ id: string; name: string; code: string }>>("/api/hr/leave-types")).data });
-  const { data: advances = [] } = useQuery({ queryKey: ["hr-advances"], queryFn: async () => (await apiClient.get<AdvanceRow[]>("/api/hr/advances")).data });
-  const { data: branches = [] } = useQuery({ queryKey: ["topbar-branches"], queryFn: async () => (await apiClient.get<Array<{ id: string; name: string; branchCode: string; subBranches?: Array<{ id: string; name: string; subBranchCode: string }> }>>("/api/org/branches")).data });
-  const { data: users = [] } = useQuery({ queryKey: ["rbac-users"], queryFn: async () => (await apiClient.get<Array<{ id: string; fullName: string; email: string }>>("/api/rbac/users")).data });
+  const { data: advRes, isFetching: fetchingAdv } = usePaginatedApi<AdvanceRow>(["hr-advances"], "/api/hr/advances", advTbl.queryParams);
+  const { data: branches = [] } = useQuery({ queryKey: ["topbar-branches", "all"], queryFn: async () => (await apiClient.get<Array<{ id: string; name: string; branchCode: string; subBranches?: Array<{ id: string; name: string; subBranchCode: string }> }>>("/api/org/branches", { all: "true" })).data });
+  const { data: users = [] } = useQuery({ queryKey: ["rbac-users", "all"], queryFn: async () => (await apiClient.get<Array<{ id: string; fullName: string; email: string }>>("/api/rbac/users", { all: "true" })).data });
+  const employees = empRes?.items ?? [];
+  const leaves = leavesRes?.items ?? [];
+  const advances = advRes?.items ?? [];
 
   // Modals
   const [empOpen, setEmpOpen] = useState(false);
+  const [createUserKycOpen, setCreateUserKycOpen] = useState(false);
   const [eUserId, setEUserId] = useState("");
   const [eBranchId, setEBranchId] = useState("");
   const [eSubBranchId, setESubBranchId] = useState("");
@@ -185,7 +197,8 @@ export function HrIndex() {
         </div>
         <div className="flex gap-2">
           <Button variant="secondary" size="sm" onClick={() => setLeaveOpen(true)}>Apply Leave</Button>
-          <Button size="sm" onClick={() => { setEBranchId(activeBranchId || branches[0]?.id || ""); setEmpOpen(true); }}><Plus size={14} /> Add Employee</Button>
+          <Button variant="secondary" size="sm" onClick={() => { setEBranchId(activeBranchId || branches[0]?.id || ""); setEmpOpen(true); }}><Plus size={14} /> Link Existing User</Button>
+          <Button size="sm" onClick={() => setCreateUserKycOpen(true)}><UserPlus size={14} /> Create User &amp; KYC</Button>
         </div>
       </div>
 
@@ -193,23 +206,23 @@ export function HrIndex() {
         activeTab={tab}
         onChange={setTab}
         tabs={[
-          { id: "employees", label: `Employees (${employees.length})` },
-          { id: "leaves", label: `Leaves (${leaves.length})` },
+          { id: "employees", label: `Employees (${empRes?.meta.total ?? employees.length})` },
+          { id: "leaves", label: `Leaves (${leavesRes?.meta.total ?? leaves.length})` },
           { id: "depts", label: `Departments & Shifts (${depts.length})` },
-          { id: "advances", label: `Advances / Loans (${advances.length})` },
+          { id: "advances", label: `Advances / Loans (${advRes?.meta.total ?? advances.length})` },
         ]}
       />
 
       {tab === "employees" && (
         <div className="space-y-2.5">
           <div className="flex justify-end">
-            <Input value={empSearch} onChange={(e) => setEmpSearch(e.target.value)} placeholder="Search employee code (EMP-...), name, PIN, email..." className="h-8 w-72" />
+            <Input value={empTbl.search} onChange={(e) => empTbl.setSearch(e.target.value)} placeholder="Search employee code (EMP-...), name, PIN, email..." className="h-8 w-72" />
           </div>
           <div className="card-3d overflow-x-auto">
           <table className="w-full text-xs">
             <thead className="bg-muted border-b border-border"><tr><th className="p-2.5 text-left">Employee</th><th className="p-2.5 text-left">Category &amp; Mode</th><th className="p-2.5 text-left">Branch / Dept</th><th className="p-2.5 text-left">Biometric PIN</th><th className="p-2.5 text-center">Status</th><th className="p-2.5 text-right">Edit</th></tr></thead>
             <tbody className="divide-y divide-border/70">
-              {employees.filter((e) => !empSearch.trim() || `${e.employeeCode} ${e.user.fullName} ${e.user.email} ${e.biometricDevicePin || ""} ${e.branch.name}`.toLowerCase().includes(empSearch.trim().toLowerCase())).map((e) => (
+              {employees.map((e) => (
                 <tr key={e.id}>
                   <td className="p-2.5"><Link href={`/users/${e.user.id}`} className="font-bold text-primary hover:underline">{e.user.fullName}</Link><p className="text-[11px] font-mono text-muted-foreground">{e.employeeCode} • {e.employmentType}</p></td>
                   <td className="p-2.5"><div className="flex flex-wrap gap-1"><Badge tone="blue">{e.employeeCategory}</Badge><Badge tone="slate">{e.workMode}</Badge></div></td>
@@ -226,10 +239,12 @@ export function HrIndex() {
             </tbody>
           </table>
           </div>
+          <PaginationBar page={empTbl.page} limit={empTbl.limit} total={empRes?.meta.total ?? employees.length} totalPages={empRes?.meta.totalPages} isFetching={fetchingEmp} onPageChange={empTbl.setPage} onLimitChange={empTbl.setLimit} />
         </div>
       )}
 
       {tab === "leaves" && (
+        <div className="space-y-3">
         <div className="card-3d overflow-x-auto">
           <table className="w-full text-xs">
             <thead className="bg-muted border-b border-border"><tr><th className="p-2.5 text-left">Employee</th><th className="p-2.5 text-left">Leave Type &amp; Dates</th><th className="p-2.5 text-left">Reason</th><th className="p-2.5 text-center">Status</th><th className="p-2.5 text-right">Review</th></tr></thead>
@@ -252,6 +267,8 @@ export function HrIndex() {
               ))}
             </tbody>
           </table>
+        </div>
+        <PaginationBar page={leaveTbl.page} limit={leaveTbl.limit} total={leavesRes?.meta.total ?? leaves.length} totalPages={leavesRes?.meta.totalPages} isFetching={fetchingLeaves} onPageChange={leaveTbl.setPage} onLimitChange={leaveTbl.setLimit} />
         </div>
       )}
 
@@ -359,6 +376,7 @@ export function HrIndex() {
               </tbody>
             </table>
           </div>
+          <PaginationBar page={advTbl.page} limit={advTbl.limit} total={advRes?.meta.total ?? advances.length} totalPages={advRes?.meta.totalPages} isFetching={fetchingAdv} onPageChange={advTbl.setPage} onLimitChange={advTbl.setLimit} />
         </div>
       )}
 
@@ -414,7 +432,7 @@ export function HrIndex() {
 
       <AppPopup visible={advOpen} onClose={() => setAdvOpen(false)} title="Issue / Request Salary Advance Loan" size="sm" footer={<><Button onClick={() => createAdvMut.mutate()} isLoading={createAdvMut.isPending} disabled={!advEmpId}>Submit Advance</Button><Button variant="secondary" onClick={() => setAdvOpen(false)}>Cancel</Button></>}>
         <div className="space-y-3">
-          <div><Label required>Employee</Label><SearchableSelect options={employees.map((e) => ({ value: e.id, label: e.user.fullName, badge: e.employeeCode }))} value={advEmpId} onChange={setAdvEmpId} placeholder="Search employee..." /></div>
+          <div><Label required>Employee</Label><SearchableSelect options={allEmployees.map((e) => ({ value: e.id, label: e.user.fullName, badge: e.employeeCode }))} value={advEmpId} onChange={setAdvEmpId} placeholder="Search employee..." /></div>
           <div className="grid grid-cols-2 gap-2">
             <div><Label required>Principal (₹)</Label><Input type="number" min={1} value={advPrincipal} onChange={(e) => setAdvPrincipal(Number(e.target.value))} /></div>
             <div><Label required>Monthly EMI (₹)</Label><Input type="number" min={1} value={advEmi} onChange={(e) => setAdvEmi(Number(e.target.value))} /></div>
@@ -433,6 +451,7 @@ export function HrIndex() {
           <div><Label required>Reason</Label><Input value={lReason} onChange={(e) => setLReason(e.target.value)} /></div>
         </div>
       </AppPopup>
+      <CreateUserKycModal visible={createUserKycOpen} onClose={() => setCreateUserKycOpen(false)} />
     </div>
   );
 }

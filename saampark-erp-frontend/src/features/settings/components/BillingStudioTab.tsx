@@ -192,7 +192,7 @@ export function BillingStudioTab() {
 
   const { data: branches = [] } = useQuery({
     queryKey: ["topbar-branches"],
-    queryFn: async () => (await apiClient.get<BranchItem[]>("/api/org/branches")).data,
+    queryFn: async () => (await apiClient.get<BranchItem[]>("/api/org/branches", { all: "true" })).data,
   });
 
   // Select default profile on first load

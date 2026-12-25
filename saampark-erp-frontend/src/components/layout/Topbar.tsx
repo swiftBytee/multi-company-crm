@@ -15,6 +15,7 @@ import { FINANCIAL_YEAR_OPTIONS, useTenantStore } from "@/store/useTenantStore";
 import { Button } from "@/common/components/ui/button";
 import { Badge } from "@/common/components/ui/badge";
 import { CommandSearchModal } from "./CommandSearchModal";
+import { UserAvatar } from "@/common/components/UserAvatar";
 
 interface BranchOpt {
   id: string;
@@ -45,6 +46,7 @@ export function Topbar() {
   } = useTenantStore();
   const [mounted, setMounted] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [openingGroup, setOpeningGroup] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const notifRef = useRef<HTMLDivElement>(null);
 
@@ -64,7 +66,7 @@ export function Topbar() {
   const { data: branches = [] } = useQuery({
     queryKey: ["topbar-branches"],
     enabled: Boolean(token),
-    queryFn: async () => (await apiClient.get<BranchOpt[]>("/api/org/branches")).data,
+    queryFn: async () => (await apiClient.get<BranchOpt[]>("/api/org/branches", { all: "true" })).data,
   });
 
   const restricted = isBranchRestricted();
@@ -135,9 +137,10 @@ export function Topbar() {
     } catch {
       // ignore
     }
+    const wasClient = Boolean(user?.linkedClientId);
     clearSession();
     toast.success("Signed out");
-    window.location.href = process.env.NEXT_PUBLIC_GROUP_LOGIN_URL || "http://localhost:3000/login";
+    window.location.href = wasClient ? "/client-login" : "/login";
   };
 
   return (
@@ -246,12 +249,37 @@ export function Topbar() {
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <a
-            href={process.env.NEXT_PUBLIC_GROUP_LOGIN_URL || "http://localhost:3000/login"}
-            className="hidden 2xl:inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold border border-slate-200 dark:border-slate-700 rounded-sm hover:bg-blue-50 hover:text-blue-700 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors"
-          >
-            <ExternalLink size={12} /> Group Portal
-          </a>
+          {user?.isSuperAdmin && (
+            <button
+              type="button"
+              disabled={openingGroup}
+              onClick={async () => {
+                const rawUrl = process.env.NEXT_PUBLIC_GROUP_LOGIN_URL || "http://localhost:3000/login";
+                let groupOrigin = "http://localhost:3000";
+                try {
+                  groupOrigin = new URL(rawUrl).origin;
+                } catch {
+                  groupOrigin = rawUrl.replace(/\/login\/?$/i, "").replace(/\/+$/, "");
+                }
+                setOpeningGroup(true);
+                try {
+                  const res = await apiClient.post<{ handoffToken: string }>("/api/auth/group-sso", {});
+                  if (res.data?.handoffToken) {
+                    window.location.href = `${groupOrigin}/auth/handoff?token=${encodeURIComponent(res.data.handoffToken)}`;
+                    return;
+                  }
+                } catch {
+                  // fallback to direct dashboard route if handoff unavailable
+                } finally {
+                  setOpeningGroup(false);
+                }
+                window.location.href = `${groupOrigin}/dashboard`;
+              }}
+              className="hidden 2xl:inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-blue-50 hover:text-blue-700 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer disabled:opacity-60"
+            >
+              <ExternalLink size={12} /> {openingGroup ? "Opening..." : "Group Portal"}
+            </button>
+          )}
 
           <Button
             variant="secondary"
@@ -321,15 +349,13 @@ export function Topbar() {
             </Button>
           )}
 
-          <div className="hidden sm:flex items-center gap-2 pl-2 border-l border-border">
-            <div className="w-8 h-8 rounded-full bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center font-bold text-xs shadow-sm shrink-0">
-              {(user?.fullName || "U").slice(0, 1).toUpperCase()}
-            </div>
+          <Link href={user?.linkedClientId ? `/clients/${user.linkedClientId}` : "/my-profile"} title="Open My Profile, KYC & Change Requests" className="hidden sm:flex items-center gap-2 pl-2 border-l border-border hover:opacity-85 transition-opacity">
+            <UserAvatar name={user?.fullName} avatarUrl={user?.avatarUrl} size="md" showName={false} />
             <div className="hidden xl:block leading-tight max-w-[130px]">
               <p className="text-xs font-bold text-foreground truncate">{user?.fullName}</p>
               <p className="text-[10px] text-muted-foreground truncate">{activeRole?.name}</p>
             </div>
-          </div>
+          </Link>
 
           <Button variant="secondary" size="sm" onClick={handleLogout} title="Logout" className="h-8 px-2 lg:px-2.5">
             <LogOut size={13} />

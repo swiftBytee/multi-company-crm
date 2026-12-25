@@ -55,23 +55,42 @@ model Company {
 }
 
 model User {
-  id             String    @id @default(uuid())
-  globalUserCode String    @unique
-  fullName       String
-  email          String    @unique
-  phone          String?   @unique
-  passwordHash   String
-  avatarUrl      String?
-  isSuperAdmin   Boolean   @default(false)
-  isActive       Boolean   @default(true)
-  lastLoginAt    DateTime?
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  id                  String    @id @default(uuid())
+  globalUserCode      String    @unique
+  fullName            String
+  email               String    @unique
+  phone               String?   @unique
+  dateOfBirth         DateTime? @db.Date
+  passwordHash        String
+  avatarUrl           String?
+  isSuperAdmin        Boolean   @default(false)
+  canAccessGroupPanel Boolean   @default(false)
+  isActive            Boolean   @default(true)
+  lastLoginAt         DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
 
   companyRoles     UserCompanyRole[]
   assignedByOthers UserCompanyRole[] @relation("RoleAssigner")
   ssoCodes         SsoAuthCode[]
   auditLogs        GroupAuditLog[]
+  contactOtps      UserContactChangeOtp[]
+}
+
+model UserContactChangeOtp {
+  id            String    @id @default(uuid())
+  userId        String
+  channel       String    // "EMAIL" | "PHONE"
+  newValue      String
+  otpHash       String
+  expiresAt     DateTime
+  usedAt        DateTime?
+  requestedById String?
+  createdAt     DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, channel, expiresAt])
 }
 
 // Supports thousands of dynamic roles (Global or Company-Specific)

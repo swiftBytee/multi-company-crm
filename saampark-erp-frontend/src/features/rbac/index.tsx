@@ -4,13 +4,17 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { CheckCheck, ExternalLink, GitBranch, Plus, ShieldCheck } from "lucide-react";
-import type { UserBranchAccessItem } from "@/store/useTenantStore";
+import { CheckCheck, Clock, ExternalLink, GitBranch, Plus, RefreshCw, ShieldCheck, UserPlus } from "lucide-react";
+import { useModulePermission, type UserBranchAccessItem } from "@/store/useTenantStore";
+import { CreateUserKycModal, type ResubmitDraftUser } from "./components/CreateUserKycModal";
 import { TableRowsSkeleton } from "@/common/components/Skeleton";
 import { UserBranchAccessModal } from "./components/UserBranchAccessModal";
 import { UserPermissionOverridesModal } from "./components/UserPermissionOverridesModal";
 import { apiClient } from "@/common/utility/apiClient";
 import { Tabs } from "@/common/components/Tabs";
+import { PaginationBar } from "@/common/components/PaginationBar";
+import { useServerTableState } from "@/common/hooks/useServerTableState";
+import { usePaginatedApi } from "@/common/hooks/usePaginatedApi";
 import { SearchableSelect } from "@/common/components/SearchableSelect";
 import { AppPopup } from "@/common/components/AppPopup";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/common/components/ui/card";
@@ -20,12 +24,9 @@ import { Label } from "@/common/components/ui/label";
 import { Badge } from "@/common/components/ui/badge";
 
 interface TenantUserRow {
-  id: string;
-  fullName: string;
-  email: string;
-  isSuperAdmin: boolean;
+  id: string; masterUserId?: string; fullName: string; email: string; phone?: string | null; dateOfBirth?: string | null; profileStatus?: string; isSuperAdmin: boolean; isActive?: boolean;
   branchAccess?: UserBranchAccessItem[];
-  employeeProfile?: { employeeCode: string; employeeCategory: string; workMode: string } | null;
+  employeeProfile?: { id: string; employeeCode: string; employeeCategory: string; employmentType?: string; workMode: string; branchId: string; subBranchId?: string | null; departmentId?: string | null; designationId?: string | null; shiftId?: string | null; dateOfJoining?: string; dateOfBirth?: string | null; kycStatus?: string; kycRejectionReason?: string | null; panNumber?: string | null; aadhaarMasked?: string | null; bankName?: string | null; bankBranchName?: string | null; bankAccountHolderName?: string | null; bankIfsc?: string | null; documents?: Array<{ id: string; docType: string; title: string; fileUrl: string }>; } | null;
   partnerProfile?: { partnerCode: string } | null;
   _count?: { permissionOverrides: number };
 }
@@ -52,7 +53,15 @@ const PERM_KEYS = ["canView", "canCreate", "canEdit", "canDelete", "canApprove"]
 
 export function RbacIndex() {
   const qc = useQueryClient();
+  const usersPerm = useModulePermission("USERS");
   const [tab, setTab] = useState("matrix");
+  const [createUserOpen, setCreateUserOpen] = useState(false);
+  const [resubmitDraft, setResubmitDraft] = useState<ResubmitDraftUser | null>(null);
+  const syncGroupUsersMut = useMutation({
+    mutationFn: async () => apiClient.post<{ synced: number }>("/api/rbac/users/sync", {}),
+    onSuccess: (res) => { qc.invalidateQueries({ queryKey: ["rbac-users"] }); qc.invalidateQueries({ queryKey: ["profiles-users-directory"] }); toast.success(res.message || "Users synced from Group"); },
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Sync failed"),
+  });
   const [selectedRoleId, setSelectedRoleId] = useState("");
   const [matrix, setMatrix] = useState<PermRow[]>([]);
   const [loadingMatrix, setLoadingMatrix] = useState(false);
@@ -80,15 +89,13 @@ export function RbacIndex() {
     queryKey: ["rbac-company-roles"],
     queryFn: async () => (await apiClient.get<CompanyRoleItem[]>("/api/rbac/roles")).data,
   });
-  const { data: users = [] } = useQuery({
-    queryKey: ["rbac-users"],
-    queryFn: async () => (await apiClient.get<TenantUserRow[]>("/api/rbac/users")).data,
-  });
-  const { data: teams = [] } = useQuery({
-    queryKey: ["rbac-teams"],
-    queryFn: async () =>
-      (await apiClient.get<Array<{ id: string; name: string; description?: string | null; members: Array<{ isLead: boolean; user: { id: string; fullName: string } }> }>>("/api/rbac/teams")).data,
-  });
+  const usersTbl = useServerTableState({ defaultLimit: 15 });
+  const teamsTbl = useServerTableState({ defaultLimit: 12 });
+  const { data: usersRes, isFetching: fetchingUsers } = usePaginatedApi<TenantUserRow>(["rbac-users"], "/api/rbac/users", usersTbl.queryParams);
+  const { data: allUsers = [] } = useQuery({ queryKey: ["rbac-users", "all"], queryFn: async () => (await apiClient.get<TenantUserRow[]>("/api/rbac/users", { all: "true" })).data });
+  const { data: teamsRes, isFetching: fetchingTeams } = usePaginatedApi<{ id: string; name: string; description?: string | null; members: Array<{ isLead: boolean; user: { id: string; fullName: string } }> }>(["rbac-teams"], "/api/rbac/teams", teamsTbl.queryParams);
+  const users = usersRes?.items ?? [];
+  const teams = teamsRes?.items ?? [];
 
   const roleOptions = useMemo(
     () =>
@@ -229,8 +236,8 @@ export function RbacIndex() {
         onChange={setTab}
         tabs={[
           { id: "matrix", label: "Role Permission Matrix" },
-          { id: "users", label: `Tenant Users (${users.length})` },
-          { id: "teams", label: `Teams (${teams.length})` },
+          { id: "users", label: `Tenant Users (${usersRes?.meta.total ?? users.length})` },
+          { id: "teams", label: `Teams (${teamsRes?.meta.total ?? teams.length})` },
         ]}
       />
 
@@ -332,6 +339,14 @@ export function RbacIndex() {
       )}
 
       {tab === "users" && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-muted-foreground">Company-scoped users with mandatory KYC, branch name + code scope, and Group sync.</p>
+            <div className="flex items-center gap-2">
+              <Button size="sm" variant="secondary" onClick={() => syncGroupUsersMut.mutate()} isLoading={syncGroupUsersMut.isPending}><RefreshCw size={13} /> Sync from Group</Button>
+              {usersPerm.canCreate && <Button size="sm" onClick={() => { setResubmitDraft(null); setCreateUserOpen(true); }}><UserPlus size={14} /> Create User &amp; KYC</Button>}
+            </div>
+          </div>
         <div className="surface-card overflow-x-auto">
           <table className="w-full text-xs">
             <thead className="bg-muted border-b border-border">
@@ -353,8 +368,12 @@ export function RbacIndex() {
                     </td>
                     <td className="px-3 py-2.5">
                       <div className="flex flex-wrap gap-1">
+                        {u.masterUserId?.startsWith("pending:") && u.employeeProfile?.kycStatus === "REJECTED" && <Badge tone="rose">Rejected — Resubmit</Badge>}
+                        {u.masterUserId?.startsWith("pending:") && u.employeeProfile?.kycStatus !== "REJECTED" && <Badge tone="amber"><Clock size={10} /> Pending Approval</Badge>}
+                        {u.profileStatus && u.profileStatus !== "ACTIVE" && !u.masterUserId?.startsWith("pending:") && <Badge tone="amber">{u.profileStatus.replaceAll("_", " ")}</Badge>}
                         {u.isSuperAdmin && <Badge tone="purple">Super Admin</Badge>}
                         {u.employeeProfile && <Badge tone="blue">{u.employeeProfile.employeeCategory}</Badge>}
+                        {u.employeeProfile?.kycStatus === "VERIFIED" && <Badge tone="emerald">KYC Verified</Badge>}
                         {u.partnerProfile && <Badge tone="emerald">Partner {u.partnerProfile.partnerCode}</Badge>}
                       </div>
                     </td>
@@ -365,8 +384,8 @@ export function RbacIndex() {
                         ) : (
                           access.map((a) => (
                             <Badge key={a.id} tone={a.subBranch ? "purple" : "blue"}>
-                              {a.branch?.branchCode || "Branch"}
-                              {a.subBranch ? ` → ${a.subBranch.subBranchCode}` : " (All)"}
+                              {a.branch ? `${a.branch.branchCode} — ${a.branch.name}` : "Branch"}
+                              {a.subBranch ? ` → ${a.subBranch.subBranchCode} — ${a.subBranch.name}` : " (All)"}
                               {a.isDefault ? " ★" : ""}
                             </Badge>
                           ))
@@ -375,7 +394,10 @@ export function RbacIndex() {
                     </td>
                     <td className="px-3 py-2.5 text-right">
                       <div className="inline-flex items-center gap-1.5">
-                        {!u.isSuperAdmin && (
+                        {u.masterUserId?.startsWith("pending:") && u.employeeProfile?.kycStatus === "REJECTED" && usersPerm.canCreate && (
+                          <Button size="sm" onClick={() => { setResubmitDraft(u); setCreateUserOpen(true); }}><RefreshCw size={12} /> Fix &amp; Resubmit</Button>
+                        )}
+                        {!u.isSuperAdmin && !u.masterUserId?.startsWith("pending:") && (
                           <>
                             <Button variant="secondary" size="sm" onClick={() => setOverrideUser(u)}>
                               <ShieldCheck size={12} /> Custom Access
@@ -396,6 +418,8 @@ export function RbacIndex() {
               })}
             </tbody>
           </table>
+        </div>
+        <PaginationBar page={usersTbl.page} limit={usersTbl.limit} total={usersRes?.meta.total ?? users.length} totalPages={usersRes?.meta.totalPages} isFetching={fetchingUsers} onPageChange={usersTbl.setPage} onLimitChange={usersTbl.setLimit} />
         </div>
       )}
 
@@ -490,6 +514,7 @@ export function RbacIndex() {
 
       <UserBranchAccessModal user={branchAccessUser} onClose={() => setBranchAccessUser(null)} />
       <UserPermissionOverridesModal user={overrideUser} modules={modules} onClose={() => setOverrideUser(null)} />
+      <CreateUserKycModal visible={createUserOpen} resubmitUser={resubmitDraft} onClose={() => { setCreateUserOpen(false); setResubmitDraft(null); }} />
     </div>
   );
 }

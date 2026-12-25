@@ -45,6 +45,9 @@ import {
   useSetupProjectCommissions,
   useToggleMilestone,
   useUnassignProject,
+  useCreateProjectAddon,
+  useDeleteProjectAddon,
+  useGenerateProjectAddonInvoice,
   useUpdateProjectStatus,
   useUpdateTaskStatus,
 } from "./hooks/useProjects";
@@ -59,6 +62,16 @@ export function ProjectDetailPage({ projectId }: { projectId: string }) {
   const qc = useQueryClient();
   const { user, activeRole } = useTenantStore();
   const [projTab, setProjTab] = useState("overview");
+  const [addonTitle, setAddonTitle] = useState("");
+  const [addonDesc, setAddonDesc] = useState("");
+  const [addonAmount, setAddonAmount] = useState("");
+  const [addonBillingType, setAddonBillingType] = useState<"GST" | "NON_GST">("GST");
+  const [addonGstRate, setAddonGstRate] = useState("18");
+  const [addonSendNow, setAddonSendNow] = useState(true);
+  const createAddonMut = useCreateProjectAddon();
+  const deleteAddonMut = useDeleteProjectAddon();
+  const genAddonInvMut = useGenerateProjectAddonInvoice();
+  const isClient = Boolean(user?.linkedClientId);
   const isAdmin =
     Boolean(user?.isSuperAdmin) ||
     activeRole?.slug === "super-admin" ||
@@ -78,12 +91,12 @@ export function ProjectDetailPage({ projectId }: { projectId: string }) {
   const { data: users = [] } = useQuery({
     queryKey: ["rbac-users"],
     enabled: isAdmin,
-    queryFn: async () => (await apiClient.get<Array<{ id: string; fullName: string; email: string }>>("/api/rbac/users")).data,
+    queryFn: async () => (await apiClient.get<Array<{ id: string; fullName: string; email: string }>>("/api/rbac/users", { all: "true" })).data,
   });
   const { data: teams = [] } = useQuery({
     queryKey: ["rbac-teams"],
     enabled: isAdmin,
-    queryFn: async () => (await apiClient.get<Array<{ id: string; name: string }>>("/api/rbac/teams")).data,
+    queryFn: async () => (await apiClient.get<Array<{ id: string; name: string }>>("/api/rbac/teams", { all: "true" })).data,
   });
 
   // Inline Milestone composer
@@ -312,9 +325,67 @@ export function ProjectDetailPage({ projectId }: { projectId: string }) {
           { id: "files", label: "Files" },
           { id: "comments", label: "Comments" },
           { id: "timesheets", label: "Timesheets" },
+          { id: "addons", label: `Add-ons (${project.addons?.length ?? 0})` },
           { id: "expenses", label: `Expenses (${project.expenses?.length ?? 0})` },
         ]}
       />
+
+      {projTab === "addons" && (
+        <div className="card-3d p-4 space-y-4 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div><h3 className="text-sm font-extrabold">Project Add-ons &amp; Extra Billable Scope</h3><p className="text-muted-foreground">Add extra features or change requests with add-on billing amount and generate a linked invoice in 1 click.</p></div>
+            <Badge tone="blue" className="font-mono">Total Add-ons: ₹{(project.addons ?? []).reduce((s, a) => s + Number(a.amount || 0), 0).toLocaleString("en-IN")}</Badge>
+          </div>
+          {!isClient && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[1.5fr_1.5fr_120px_110px_80px_auto] gap-2 items-end p-3 rounded-xl bg-muted/30 border border-border">
+              <div><Label required>Add-on Title</Label><Input value={addonTitle} onChange={(e) => setAddonTitle(e.target.value)} placeholder="e.g. WhatsApp Alert Module" /></div>
+              <div><Label>Description</Label><Input value={addonDesc} onChange={(e) => setAddonDesc(e.target.value)} placeholder="Optional scope details..." /></div>
+              <div><Label required>Amount (₹)</Label><Input type="number" min={1} value={addonAmount} onChange={(e) => setAddonAmount(e.target.value)} placeholder="5000" /></div>
+              <div><Label>Tax Mode</Label><select value={addonBillingType} onChange={(e) => setAddonBillingType(e.target.value as "GST" | "NON_GST")} className="inputField"><option value="GST">GST</option><option value="NON_GST">Non-GST</option></select></div>
+              <div><Label>GST %</Label><Input type="number" min={0} max={28} disabled={addonBillingType === "NON_GST"} value={addonBillingType === "NON_GST" ? "0" : addonGstRate} onChange={(e) => setAddonGstRate(e.target.value)} /></div>
+              <Button size="sm" isLoading={createAddonMut.isPending} disabled={addonTitle.trim().length < 2 || Number(addonAmount) <= 0} onClick={async () => {
+                try {
+                  await createAddonMut.mutateAsync({ projectId: project.id, body: { title: addonTitle.trim(), description: addonDesc.trim() || undefined, amount: Number(addonAmount), billingType: addonBillingType, gstRate: addonBillingType === "NON_GST" ? 0 : Number(addonGstRate || 18) } });
+                  setAddonTitle(""); setAddonDesc(""); setAddonAmount("");
+                  toast.success("Project add-on added");
+                } catch (e) { toast.error(e instanceof Error ? e.message : "Failed to add project add-on"); }
+              }}><Plus size={13} /> Add</Button>
+            </div>
+          )}
+          {(project.addons ?? []).length === 0 ? <p className="text-center text-muted-foreground py-6">No project add-ons added yet.</p> : (
+            <div className="overflow-x-auto">
+              <div className="flex justify-end mb-2">
+                <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground cursor-pointer">
+                  <input type="checkbox" checked={addonSendNow} onChange={(e) => setAddonSendNow(e.target.checked)} className="accent-primary" />
+                  <span>Auto-send Add-on Invoice to Client (Email + WhatsApp)</span>
+                </label>
+              </div>
+              <table className="w-full text-xs">
+                <thead className="bg-muted border-b border-border"><tr><th className="p-2.5 text-left">Add-on Scope</th><th className="p-2.5 text-right">Base Amount</th><th className="p-2.5 text-center">Tax</th><th className="p-2.5 text-left">Linked Invoice</th><th className="p-2.5 text-center">Status</th><th className="p-2.5 text-right">Actions</th></tr></thead>
+                <tbody className="divide-y divide-border/70">
+                  {(project.addons ?? []).map((ad) => (
+                    <tr key={ad.id}>
+                      <td className="p-2.5"><p className="font-bold">{ad.title}</p>{ad.description && <p className="text-[11px] text-muted-foreground">{ad.description}</p>}</td>
+                      <td className="p-2.5 text-right font-mono font-bold">₹{Number(ad.amount).toLocaleString("en-IN")}</td>
+                      <td className="p-2.5 text-center"><Badge tone="slate">{ad.billingType === "GST" ? `GST ${Number(ad.gstRate)}%` : "Non-GST"}</Badge></td>
+                      <td className="p-2.5">{ad.invoice ? <Link href={`/invoices/${ad.invoice.id}`} className="font-mono font-bold text-primary hover:underline">{ad.invoice.invoiceNo} (₹{Number(ad.invoice.grandTotal).toLocaleString("en-IN")})</Link> : <span className="text-muted-foreground">Not Billed Yet</span>}</td>
+                      <td className="p-2.5 text-center"><StatusBadge status={ad.status} /></td>
+                      <td className="p-2.5 text-right">
+                        {!ad.invoice && !isClient && (
+                          <div className="inline-flex items-center gap-1.5">
+                            <Button size="sm" isLoading={genAddonInvMut.isPending} onClick={async () => { try { const res = await genAddonInvMut.mutateAsync({ addonId: ad.id, body: { billingType: ad.billingType, showDueDate: true, sendImmediately: addonSendNow } }); toast.success(`Generated invoice ${res.invoice.invoiceNo}`); } catch (e) { toast.error(e instanceof Error ? e.message : "Invoice generation failed"); } }}>Generate Invoice</Button>
+                            <Button size="sm" variant="ghost" className="text-rose-600" onClick={async () => { try { await deleteAddonMut.mutateAsync(ad.id); toast.success("Add-on removed"); } catch (e) { toast.error(e instanceof Error ? e.message : "Delete failed"); } }}><Trash2 size={13} /></Button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
 
       {projTab === "invoices" && (
         <div className="card-3d overflow-x-auto">

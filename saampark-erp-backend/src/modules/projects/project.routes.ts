@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { CommissionBasis, PayoutType, ProjectStatus, TaskPriority, TaskStatus, TicketStatus } from "@prisma/client";
+import { BillingTaxType, CommissionBasis, PayoutType, ProjectStatus, TaskPriority, TaskStatus, TicketStatus } from "@prisma/client";
 import { requireAuth, requireAdminOrSuperAdmin } from "../../shared/middleware/auth";
 import { requirePermission } from "../../shared/middleware/rbac";
 import { validateBody } from "../../shared/middleware/validate";
@@ -86,15 +86,41 @@ router.post("/:id/complete", requirePermission("PROJECTS", "canEdit"), validateB
   complimentaryOffers: z.array(complimentaryOfferInputSchema).default([]),
 })), projectController.complete);
 
-// Add Complimentary Free Domain / Server / AMC Offer to an Already-Created or Completed Project
 router.post("/:id/complimentary-offers", requirePermission("PROJECTS", "canEdit"), validateBody(z.object({
   offers: z.array(complimentaryOfferInputSchema).min(1),
 })), projectController.createComplimentaryOffers);
 
+router.post("/:id/addons", requirePermission("PROJECTS", "canEdit"), validateBody(z.object({
+  title: z.string().min(2),
+  description: z.string().optional().nullable(),
+  amount: z.coerce.number().positive(),
+  gstRate: z.coerce.number().min(0).max(28).default(18),
+  billingType: z.nativeEnum(BillingTaxType).default(BillingTaxType.GST),
+})), projectController.createProjectAddon);
+
+router.patch("/addons/:addonId", requirePermission("PROJECTS", "canEdit"), validateBody(z.object({
+  title: z.string().min(2).optional(),
+  description: z.string().optional().nullable(),
+  amount: z.coerce.number().positive().optional(),
+  gstRate: z.coerce.number().min(0).max(28).optional(),
+  billingType: z.nativeEnum(BillingTaxType).optional(),
+})), projectController.updateProjectAddon);
+
+router.delete("/addons/:addonId", requirePermission("PROJECTS", "canEdit"), projectController.deleteProjectAddon);
+
+router.post("/addons/:addonId/invoice", requirePermission("INVOICES", "canCreate"), validateBody(z.object({
+  billingType: z.nativeEnum(BillingTaxType).optional(),
+  dueDate: z.string().optional(),
+  showDueDate: z.boolean().default(true),
+  sendImmediately: z.boolean().default(false),
+})), projectController.generateProjectAddonInvoice);
+
 // Worker "My Earnings" Dashboard
 router.get("/my-earnings", projectController.listMyEarnings);
 
-// --- Tasks ---
+// --- Tasks & Unified My-Day Deadlines ---
+router.get("/tasks/unified", requirePermission("TASKS", "canView"), projectController.listUnifiedTasks);
+
 router.get("/tasks", requirePermission("TASKS", "canView"), projectController.listTasks);
 
 router.post("/tasks", requirePermission("TASKS", "canCreate"), validateBody(z.object({

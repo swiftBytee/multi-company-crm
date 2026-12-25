@@ -56,7 +56,7 @@ export function ClientForm({
   const { data: users = [] } = useQuery({
     queryKey: ["rbac-users"],
     enabled: visible,
-    queryFn: async () => (await apiClient.get<Array<{ id: string; fullName: string; email: string }>>("/api/rbac/users")).data,
+    queryFn: async () => (await apiClient.get<Array<{ id: string; fullName: string; email: string }>>("/api/rbac/users", { all: "true" })).data,
   });
 
   const { control, register, handleSubmit, reset, setValue, watch, formState: { errors } } = useForm<ClientFormValues>({

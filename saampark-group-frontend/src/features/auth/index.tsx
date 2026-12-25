@@ -18,7 +18,13 @@ import { RolePickerModal } from "./components/RolePickerModal";
 
 export function LoginIndex() {
   const router = useRouter();
-  const { setSession } = useAuthStore();
+  const { token, user, hydrated, setSession } = useAuthStore();
+
+  React.useEffect(() => {
+    if (hydrated && token && user?.isSuperAdmin) {
+      router.replace("/dashboard");
+    }
+  }, [hydrated, token, user, router]);
   const loginMutation = useGroupLogin();
   const selectContextMutation = useSelectContext();
 
@@ -97,24 +103,31 @@ export function LoginIndex() {
   };
 
   return (
-    <div className="min-h-screen relative flex items-center justify-center p-4 bg-background overflow-hidden">
-      {/* Ambient gradient mesh inspired by src.zip */}
+    <div className="min-h-screen relative flex items-center justify-center p-4 bg-gradient-to-br from-[#060b19] via-[#0c1838] to-[#13295c] overflow-hidden">
+      {/* Ambient 3D depth glows */}
       <div className="absolute inset-0 pointer-events-none overflow-hidden">
-        <div className="absolute -top-[15%] -left-[10%] w-[520px] h-[520px] rounded-full bg-blue-500/15 blur-[130px]" />
-        <div className="absolute -bottom-[15%] -right-[10%] w-[520px] h-[520px] rounded-full bg-indigo-500/15 blur-[130px]" />
-        <div className="absolute inset-0 bg-auth-grid opacity-60" />
+        <div className="absolute -top-[18%] -left-[10%] w-[560px] h-[560px] rounded-full bg-blue-500/25 blur-[140px]" />
+        <div className="absolute -bottom-[18%] -right-[10%] w-[560px] h-[560px] rounded-full bg-indigo-500/25 blur-[140px]" />
+        <div className="absolute inset-0 bg-auth-grid opacity-30" />
       </div>
 
-      <div className="relative z-10 w-full max-w-md glass-panel p-6 sm:p-8 shadow-xl">
+      <div className="relative z-10 w-full max-w-md rounded-2xl bg-white/98 dark:bg-slate-900/95 backdrop-blur-xl border border-white/80 dark:border-slate-700/70 p-7 sm:p-9 shadow-[0_32px_80px_-16px_rgba(0,0,0,0.65),0_12px_30px_-8px_rgba(37,99,235,0.3),inset_0_1px_0_rgba(255,255,255,1)]">
         <div className="flex flex-col items-center text-center mb-6">
-          <div className="w-12 h-12 rounded-sm bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center font-black text-xl shadow-md mb-3">
-            S
+          <div className="mb-3 flex items-center justify-center">
+            <img
+              src="/saampark-logo.png"
+              alt="Saampark Group"
+              className="h-14 w-auto object-contain drop-shadow-[0_6px_18px_rgba(37,99,235,0.28)]"
+            />
           </div>
-          <h1 className="text-lg font-extrabold tracking-tight text-foreground">SAAMPARK GROUP</h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
+          <h1 className="text-xl font-black tracking-tight text-slate-900 dark:text-white">SAAMPARK GROUP</h1>
+          <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-blue-600 dark:text-blue-400 mt-1">
+            Aspire For Optimum Excellence
+          </p>
+          <p className="text-xs font-medium text-slate-600 dark:text-slate-300 mt-1.5">
             Single Sign-On for all companies &amp; Control Plane
           </p>
-          <div className="inline-flex items-center gap-1.5 mt-2.5 px-2.5 py-1 rounded-sm badge-blue text-[11px] font-semibold">
+          <div className="inline-flex items-center gap-1.5 mt-3 px-3.5 py-1 rounded-full bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200/80 dark:border-blue-800/60 text-[11px] font-bold shadow-xs">
             <ShieldCheck size={13} /> Central Auth Portal
           </div>
         </div>
@@ -154,12 +167,17 @@ export function LoginIndex() {
             {errors.password && <p className="text-[11px] text-danger mt-1">{errors.password.message}</p>}
           </div>
 
-          <Button type="submit" size="lg" className="w-full" isLoading={loginMutation.isPending}>
+          <Button
+            type="submit"
+            size="lg"
+            className="w-full h-11 rounded-xl text-sm font-bold shadow-[0_10px_24px_-4px_rgba(37,99,235,0.55),inset_0_1px_0_rgba(255,255,255,0.35)] hover:-translate-y-0.5 transition-all"
+            isLoading={loginMutation.isPending}
+          >
             Sign In to Saampark Group
           </Button>
         </form>
 
-        <p className="text-[11px] text-center text-muted-foreground mt-5 pt-4 border-t border-border">
+        <p className="text-[11px] font-medium text-center text-slate-600 dark:text-slate-400 mt-5 pt-4 border-t border-slate-200 dark:border-slate-800">
           After login, choose your company workspace. If multiple roles are assigned, you&apos;ll pick one next.
         </p>
       </div>

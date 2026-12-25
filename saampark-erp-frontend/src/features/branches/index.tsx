@@ -10,7 +10,8 @@ import { Tabs } from "@/common/components/Tabs";
 import { Badge } from "@/common/components/ui/badge";
 import { Button } from "@/common/components/ui/button";
 import type { OperationMode } from "@/common/constants/types";
-import { useBranches, useSubBranches } from "./hooks/useBranches";
+import { useServerTableState } from "@/common/hooks/useServerTableState";
+import { useBranches, usePaginatedBranches, usePaginatedSubBranches } from "./hooks/useBranches";
 import type { BranchRecord, SubBranchRecord } from "./schemas/branch.schema";
 import { BranchForm } from "./components/BranchForm";
 import { SubBranchForm } from "./components/SubBranchForm";
@@ -19,8 +20,13 @@ export function BranchesIndex() {
   const [tab, setTab] = useState("branches");
   const [filterBranchId, setFilterBranchId] = useState("");
 
-  const { data: branches = [], isLoading: loadingBranches } = useBranches();
-  const { data: subBranches = [], isLoading: loadingSubs } = useSubBranches(filterBranchId || undefined);
+  const brTbl = useServerTableState({ defaultLimit: 15 });
+  const subTbl = useServerTableState({ defaultLimit: 15 });
+  const { data: allBranches = [] } = useBranches();
+  const { data: brRes, isLoading: loadingBranches, isFetching: fetchingBr } = usePaginatedBranches(brTbl.queryParams);
+  const { data: subRes, isLoading: loadingSubs, isFetching: fetchingSub } = usePaginatedSubBranches({ ...subTbl.queryParams, branchId: filterBranchId || undefined });
+  const branches = brRes?.items ?? [];
+  const subBranches = subRes?.items ?? [];
 
   const [branchForm, setBranchForm] = useState<{
     visible: boolean;
@@ -211,25 +217,26 @@ export function BranchesIndex() {
         activeTab={tab}
         onChange={setTab}
         tabs={[
-          { id: "branches", label: `Branches (${branches.length})` },
-          { id: "sub-branches", label: `Sub-Branches (${subBranches.length})` },
+          { id: "branches", label: `Branches (${brRes?.meta.total ?? branches.length})` },
+          { id: "sub-branches", label: `Sub-Branches (${subRes?.meta.total ?? subBranches.length})` },
         ]}
       />
 
       {tab === "branches" ? (
-        <DataTable columns={branchColumns} data={branches} isLoading={loadingBranches} searchPlaceholder="Search branches..." />
+        <DataTable columns={branchColumns} data={branches} isLoading={loadingBranches} serverPagination={brTbl.bindServerPagination(brRes?.meta, fetchingBr)} searchPlaceholder="Search branches..." />
       ) : (
         <DataTable
           columns={subBranchColumns}
           data={subBranches}
           isLoading={loadingSubs}
+          serverPagination={subTbl.bindServerPagination(subRes?.meta, fetchingSub)}
           searchPlaceholder="Search sub-branches by name, code, city..."
           toolbarRight={
             <div className="w-56">
               <SearchableSelect
-                options={branches.map((b) => ({ value: b.id, label: b.name, badge: b.branchCode }))}
+                options={allBranches.map((b) => ({ value: b.id, label: b.name, badge: b.branchCode }))}
                 value={filterBranchId}
-                onChange={setFilterBranchId}
+                onChange={(v) => { setFilterBranchId(v); subTbl.setPage(1); }}
                 placeholder="Filter by parent branch..."
               />
             </div>

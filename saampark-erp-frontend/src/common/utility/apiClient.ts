@@ -90,6 +90,8 @@ async function request<T>(
       res.status === 401 &&
       !options?.skipAuth &&
       typeof window !== "undefined" &&
+      !window.location.pathname.startsWith("/login") &&
+      !window.location.pathname.startsWith("/client-login") &&
       !window.location.pathname.startsWith("/auth/callback") &&
       !window.location.pathname.startsWith("/public") &&
       !window.location.pathname.startsWith("/proposals")
@@ -99,8 +101,7 @@ async function request<T>(
       storageService.remove("saampark_tenant_role");
       storageService.remove("saampark_tenant_company");
       storageService.remove("saampark_tenant_perms");
-      const loginUrl = process.env.NEXT_PUBLIC_GROUP_LOGIN_URL || "http://localhost:3000/login";
-      window.location.href = loginUrl;
+      window.location.href = "/login";
     }
     throw new ApiError(
       res.status,

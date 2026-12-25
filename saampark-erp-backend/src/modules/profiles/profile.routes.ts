@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
-import { ProfileNoteVisibility, ProfileTargetType } from "@prisma/client";
-import { requireAuth } from "../../shared/middleware/auth";
+import { ProfileNoteVisibility, ProfileTargetType, TeamProfileStatus } from "@prisma/client";
+import { requireAuth, requireAdminOrSuperAdmin } from "../../shared/middleware/auth";
 import { validateBody } from "../../shared/middleware/validate";
 import { createUploader } from "../../shared/middleware/upload";
 import * as profileController from "./profile.controller";
@@ -9,6 +9,7 @@ import * as profileController from "./profile.controller";
 const router = Router();
 
 const kycDocUploader = createUploader("hr-docs");
+const avatarUploader = createUploader("avatars");
 
 router.use(requireAuth);
 
@@ -17,6 +18,14 @@ router.get("/clients/:clientId", profileController.getClientsById);
 
 // Company-Scoped Team & User Profiles Directory (Developer, Teacher, Digital Marketer, Sales, HR, Admin, Partner)
 router.get("/users", profileController.listUsers);
+
+router.get("/me", profileController.getMyProfile);
+router.post("/me/avatar", avatarUploader.single("file"), profileController.updateMyAvatar);
+router.post("/users/:userId/avatar", avatarUploader.single("file"), profileController.updateUserAvatar);
+router.post("/me/requests", kycDocUploader.single("file"), profileController.createProfileChangeRequest);
+router.get("/requests", profileController.listProfileChangeRequests);
+router.post("/requests/:requestId/review", requireAdminOrSuperAdmin, validateBody(z.object({ decision: z.enum(["APPROVED", "REJECTED"]), reviewerRemarks: z.string().optional() })), profileController.reviewProfileChangeRequest);
+router.patch("/users/:userId/status", requireAdminOrSuperAdmin, validateBody(z.object({ profileStatus: z.nativeEnum(TeamProfileStatus), reason: z.string().optional() })), profileController.updateUserProfileStatus);
 
 // 360° User Profile: Works for Developer, Teacher, Digital Marketer, Salesperson, Fixed-Salary Employee & Partner/Referrer!
 router.get("/users/:userId", profileController.getUsersById);

@@ -1,24 +1,48 @@
 import { asyncHandler } from "../../shared/asyncHandler";
 import { sendSuccess } from "../../shared/response";
+import { buildDateRangeFilter, parsePagination, pickOrderBy, sendPaginated } from "../../shared/pagination";
 import { AppError } from "../../shared/errors";
 import { encryptSecret } from "../../shared/crypto";
 import { safeDecrypt } from "./vault.service";
 
 export const listAll = asyncHandler(async (req, res) => {
-  const rows = await req.tenantDb.secretVaultRecord.findMany({
-    where: {
-      ...(req.query.category ? { category: String(req.query.category) } : {}),
-      ...(req.query.projectId ? { projectId: String(req.query.projectId) } : {}),
-      ...(req.query.clientId ? { clientId: String(req.query.clientId) } : {}),
-    },
-    include: {
-      project: { select: { id: true, projectCode: true, title: true } },
-      client: { select: { id: true, clientCode: true, companyName: true } },
-      createdBy: { select: { id: true, fullName: true } },
-      updatedBy: { select: { id: true, fullName: true } },
-    },
-    orderBy: { updatedAt: "desc" },
-  });
+  const p = parsePagination(req, { defaultLimit: 15, defaultSortBy: "updatedAt" });
+  const dateRange = buildDateRangeFilter(p);
+  const where = {
+    ...(req.query.category ? { category: String(req.query.category) } : {}),
+    ...(req.query.projectId ? { projectId: String(req.query.projectId) } : {}),
+    ...(req.query.clientId ? { clientId: String(req.query.clientId) } : {}),
+    ...(dateRange ? { updatedAt: dateRange } : {}),
+    ...(p.search
+      ? {
+          OR: [
+            { title: { contains: p.search } },
+            { platform: { contains: p.search } },
+            { usernameOrEmail: { contains: p.search } },
+            { tags: { contains: p.search } },
+            { project: { projectCode: { contains: p.search } } },
+            { project: { title: { contains: p.search } } },
+            { client: { companyName: { contains: p.search } } },
+          ],
+        }
+      : {}),
+  };
+  const orderBy = pickOrderBy(p, ["updatedAt", "title", "category", "usernameOrEmail"], { updatedAt: "desc" });
+  const [rows, total] = await Promise.all([
+    req.tenantDb.secretVaultRecord.findMany({
+      where,
+      include: {
+        project: { select: { id: true, projectCode: true, title: true } },
+        client: { select: { id: true, clientCode: true, companyName: true } },
+        createdBy: { select: { id: true, fullName: true } },
+        updatedBy: { select: { id: true, fullName: true } },
+      },
+      orderBy,
+      skip: p.skip,
+      take: p.take,
+    }),
+    req.tenantDb.secretVaultRecord.count({ where }),
+  ]);
 
   const formatted = rows.map((r) => ({
     id: r.id,
@@ -41,7 +65,7 @@ export const listAll = asyncHandler(async (req, res) => {
     updatedAt: r.updatedAt,
   }));
 
-  return sendSuccess(res, formatted);
+  return sendPaginated(res, formatted, total, p);
 });
 
 export const create = asyncHandler(async (req, res) => {

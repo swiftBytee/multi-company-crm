@@ -35,6 +35,8 @@ export const makeInvoiceDefaults = (branchId = "", billingProfileId = ""): Invoi
   deliveryAssigneeTeamId: "",
   paymentSplits: [],
   dueDate: in7Days(),
+  showDueDate: false,
+  sendImmediately: false,
   discountType: "FLAT",
   discountValue: 0,
   notes: "Thank you for your business.",

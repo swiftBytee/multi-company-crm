@@ -7,7 +7,8 @@ import { Button } from "@/common/components/ui/button";
 import { useConfirm } from "@/common/hooks/useConfirm";
 import type { OperationMode } from "@/common/constants/types";
 import { useTenantStore } from "@/store/useTenantStore";
-import { useClients, useDeleteClient } from "./hooks/useClients";
+import { useServerTableState } from "@/common/hooks/useServerTableState";
+import { useDeleteClient, usePaginatedClients } from "./hooks/useClients";
 import type { ClientRecord } from "./schemas/client.schema";
 import { ClientTable } from "./components/ClientTable";
 import { ClientForm } from "./components/ClientForm";
@@ -15,7 +16,9 @@ import { ClientForm } from "./components/ClientForm";
 export function ClientsIndex() {
   const confirm = useConfirm();
   const activeBranchId = useTenantStore((s) => s.activeBranchId);
-  const { data = [], isLoading } = useClients(activeBranchId);
+  const tbl = useServerTableState({ defaultLimit: 15, defaultSortBy: "createdAt" });
+  const { data: res, isLoading, isFetching } = usePaginatedClients({ ...tbl.queryParams, branchId: activeBranchId || undefined });
+  const data = res?.items ?? [];
   const deleteMut = useDeleteClient();
 
   const [formState, setFormState] = useState<{
@@ -54,6 +57,7 @@ export function ClientsIndex() {
       <ClientTable
         data={data}
         isLoading={isLoading}
+        serverPagination={tbl.bindServerPagination(res?.meta, isFetching)}
         onEdit={(record) => setFormState({ visible: true, mode: "Edit", record })}
         onDelete={handleDelete}
       />

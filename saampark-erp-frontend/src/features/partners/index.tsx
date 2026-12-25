@@ -7,6 +7,9 @@ import { AlertTriangle, CheckCircle2, Handshake, Plus, ShieldCheck } from "lucid
 import { toast } from "sonner";
 import { apiClient } from "@/common/utility/apiClient";
 import { Tabs } from "@/common/components/Tabs";
+import { PaginationBar } from "@/common/components/PaginationBar";
+import { useServerTableState } from "@/common/hooks/useServerTableState";
+import { usePaginatedApi } from "@/common/hooks/usePaginatedApi";
 import { AppPopup } from "@/common/components/AppPopup";
 import { SearchableSelect } from "@/common/components/SearchableSelect";
 import { StatusBadge } from "@/common/components/StatusBadge";
@@ -58,27 +61,15 @@ export function PartnersIndex() {
   const [payMode, setPayMode] = useState("UPI");
   const [payRef, setPayRef] = useState("");
 
-  const { data: partners = [], isLoading: loadingPartners } = useQuery({
-    queryKey: ["erp-partners"],
-    queryFn: async () => (await apiClient.get<PartnerRow[]>("/api/partners")).data,
-  });
-  const { data: earnings = [], isLoading: loadingEarnings } = useQuery({
-    queryKey: ["erp-all-earnings"],
-    queryFn: async () => (await apiClient.get<EarningPayoutRow[]>("/api/partners/earnings")).data,
-  });
-  const { data: myRefs } = useQuery({
-    queryKey: ["erp-my-referrals"],
-    queryFn: async () => (await apiClient.get<MyRefData>("/api/partners/my-referrals")).data,
-  });
-  const { data: users = [] } = useQuery({
-    queryKey: ["rbac-users"],
-    queryFn: async () => (await apiClient.get<Array<{ id: string; fullName: string; email: string }>>("/api/rbac/users")).data,
-  });
-  const { data: accounts = [] } = useQuery({
-    queryKey: ["erp-accounts"],
-    enabled: Boolean(payRow),
-    queryFn: async () => (await apiClient.get<Array<{ id: string; accountName: string; accountType: string; currentBalance: number | string }>>("/api/billing/accounts")).data,
-  });
+  const partTbl = useServerTableState({ defaultLimit: 12 });
+  const earnTbl = useServerTableState({ defaultLimit: 15 });
+  const { data: partRes, isLoading: loadingPartners, isFetching: fetchingPart } = usePaginatedApi<PartnerRow>(["erp-partners"], "/api/partners", partTbl.queryParams);
+  const { data: earnRes, isLoading: loadingEarnings, isFetching: fetchingEarn } = usePaginatedApi<EarningPayoutRow>(["erp-all-earnings"], "/api/partners/earnings", earnTbl.queryParams);
+  const partners = partRes?.items ?? [];
+  const earnings = earnRes?.items ?? [];
+  const { data: myRefs } = useQuery({ queryKey: ["erp-my-referrals"], queryFn: async () => (await apiClient.get<MyRefData>("/api/partners/my-referrals")).data });
+  const { data: users = [] } = useQuery({ queryKey: ["rbac-users", "all"], queryFn: async () => (await apiClient.get<Array<{ id: string; fullName: string; email: string }>>("/api/rbac/users", { all: "true" })).data });
+  const { data: accounts = [] } = useQuery({ queryKey: ["erp-accounts", "all"], enabled: Boolean(payRow), queryFn: async () => (await apiClient.get<Array<{ id: string; accountName: string; accountType: string; currentBalance: number | string }>>("/api/billing/accounts", { all: "true" })).data });
 
   const saveMut = useMutation({
     mutationFn: async () => apiClient.post("/api/partners", { userId, companyOrAgencyName: agency || undefined, defaultRateValue: rate, upiId: upiId || undefined }),
@@ -117,15 +108,15 @@ export function PartnersIndex() {
       </div>
 
       <div className="flex justify-end">
-        <Input value={searchQ} onChange={(e) => setSearchQ(e.target.value)} placeholder="Search partner code (PRT-...), invoice no, project code, name..." className="h-8 w-80" />
+        <Input value={tab === "partners" ? partTbl.search : earnTbl.search} onChange={(e) => { partTbl.setSearch(e.target.value); earnTbl.setSearch(e.target.value); }} placeholder="Search partner code (PRT-...), invoice no, project code, name..." className="h-8 w-80" />
       </div>
 
       <Tabs
         activeTab={tab}
         onChange={setTab}
         tabs={[
-          { id: "partners", label: `Partners (${partners.length})` },
-          { id: "payouts", label: `Commission Payout Queue (${earnings.length})` },
+          { id: "partners", label: `Partners (${partRes?.meta.total ?? partners.length})` },
+          { id: "payouts", label: `Commission Payout Queue (${earnRes?.meta.total ?? earnings.length})` },
           { id: "my-referrals", label: `My Referrals (${myRefs?.referredInvoices.length ?? 0})` },
         ]}
       />
@@ -136,14 +127,17 @@ export function PartnersIndex() {
         ) : partners.length === 0 ? (
           <div className="card-3d p-8 text-center text-xs text-muted-foreground">No partner profiles created yet.</div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-            {partners.filter((p) => !searchQ.trim() || `${p.partnerCode} ${p.user.fullName} ${p.user.email} ${p.companyOrAgencyName || ""}`.toLowerCase().includes(searchQ.trim().toLowerCase())).map((p) => (
-              <div key={p.id} className="card-3d p-4 space-y-1.5 text-xs">
-                <div className="flex justify-between items-start"><span className="font-extrabold text-sm">{p.user.fullName}</span><Badge tone="blue">{p.partnerCode}</Badge></div>
-                <p className="text-muted-foreground">{p.companyOrAgencyName || p.user.email}</p>
-                <p className="font-semibold text-primary">Default Rate: {Number(p.defaultRateValue)} ({p.defaultPayoutType}) {p.upiId ? `• UPI: ${p.upiId}` : ""}</p>
-              </div>
-            ))}
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+              {partners.map((p) => (
+                <div key={p.id} className="card-3d p-4 space-y-1.5 text-xs">
+                  <div className="flex justify-between items-start"><span className="font-extrabold text-sm">{p.user.fullName}</span><Badge tone="blue">{p.partnerCode}</Badge></div>
+                  <p className="text-muted-foreground">{p.companyOrAgencyName || p.user.email}</p>
+                  <p className="font-semibold text-primary">Default Rate: {Number(p.defaultRateValue)} ({p.defaultPayoutType}) {p.upiId ? `• UPI: ${p.upiId}` : ""}</p>
+                </div>
+              ))}
+            </div>
+            <PaginationBar page={partTbl.page} limit={partTbl.limit} total={partRes?.meta.total ?? partners.length} totalPages={partRes?.meta.totalPages} isFetching={fetchingPart} onPageChange={partTbl.setPage} onLimitChange={partTbl.setLimit} pageSizeOptions={[6, 12, 24, 48]} />
           </div>
         )
       )}
@@ -178,7 +172,7 @@ export function PartnersIndex() {
               ) : earnings.length === 0 ? (
                 <tr><td colSpan={5} className="p-8 text-center text-muted-foreground">No commission earnings generated yet.</td></tr>
               ) : (
-                earnings.filter((e) => !searchQ.trim() || `${e.user.fullName} ${e.roleLabel} ${e.sourceType} ${e.project?.projectCode || ""} ${e.invoice?.invoiceNo || ""}`.toLowerCase().includes(searchQ.trim().toLowerCase())).map((e) => (
+                earnings.map((e) => (
                   <tr key={e.id}>
                     <td className="p-2.5"><div className="flex items-center gap-1.5"><span className="font-bold">{e.user.fullName}</span>{e.kycStatus && <Badge tone={e.kycStatus === "VERIFIED" ? "emerald" : "amber"}>KYC: {e.kycStatus.replaceAll("_", " ")}</Badge>}</div><p className="text-[11px] text-muted-foreground">{e.roleLabel}</p></td>
                     <td className="p-2.5 font-mono">{e.sourceType} {e.project?.projectCode || e.invoice?.invoiceNo || ""}</td>
@@ -204,6 +198,7 @@ export function PartnersIndex() {
             </tbody>
           </table>
           </div>
+          <PaginationBar page={earnTbl.page} limit={earnTbl.limit} total={earnRes?.meta.total ?? earnings.length} totalPages={earnRes?.meta.totalPages} isFetching={fetchingEarn} onPageChange={earnTbl.setPage} onLimitChange={earnTbl.setLimit} />
         </div>
       )}
 

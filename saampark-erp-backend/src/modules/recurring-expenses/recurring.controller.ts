@@ -1,6 +1,7 @@
 import { LedgerEntryType, RecurringOccurrenceStatus, RecurringOwnerScope, RecurringScheduleStatus, ReminderChannel, ReminderType } from "@prisma/client";
 import { asyncHandler } from "../../shared/asyncHandler";
 import { sendSuccess } from "../../shared/response";
+import { paginateArray, parsePagination, sendPaginated } from "../../shared/pagination";
 import { AppError } from "../../shared/errors";
 import { addCycles, getFinancialYear } from "../../shared/date";
 import { nextDocumentNumber, round2 } from "../../shared/finance";
@@ -8,13 +9,14 @@ import { recordAutoExpense } from "../../shared/autoExpense";
 import { upsertReminderTracker } from "../../core/reminders/reminder.service";
 
 export const listSchedules = asyncHandler(async (req, res) => {
+  const p = parsePagination(req, { defaultLimit: 15, defaultSortBy: "createdAt" });
   const isAdmin = req.user!.isSuperAdmin || ["super-admin", "admin"].includes(req.user!.activeRoleSlug);
   const scopeFilter = req.query.ownerScope ? (String(req.query.ownerScope) as RecurringOwnerScope) : undefined;
+  const filterTab = String(req.query.filterTab || "").toUpperCase();
 
-  const rows = await req.tenantDb.recurringExpenseSchedule.findMany({
+  const allRows = await req.tenantDb.recurringExpenseSchedule.findMany({
     where: {
       ...(scopeFilter ? { ownerScope: scopeFilter } : {}),
-      // Strict privacy: PERSONAL_OWN bills are visible ONLY to their creator/owner
       OR: [
         { ownerScope: RecurringOwnerScope.PERSONAL_OWN, ownerUserId: req.user!.sub },
         ...(isAdmin ? [{ ownerScope: { not: RecurringOwnerScope.PERSONAL_OWN } }] : []),
@@ -26,7 +28,73 @@ export const listSchedules = asyncHandler(async (req, res) => {
     },
     orderBy: { createdAt: "desc" },
   });
-  return sendSuccess(res, rows);
+
+  const now = new Date();
+  const todayMid = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const daysUntil = (dt?: Date | null) => {
+    if (!dt) return null;
+    const d = Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate());
+    return Math.round((d - todayMid) / 86400000);
+  };
+  const toMonthly = (amt: number, unit: string) =>
+    unit === "QUARTERLY" ? amt / 3 : unit === "HALF_YEARLY" ? amt / 6 : unit === "YEARLY" ? amt / 12 : amt;
+
+  let overdueCount = 0;
+  let dueSoonCount = 0;
+  let pendingDueAmount = 0;
+  let activeCount = 0;
+  let monthlyBurn = 0;
+  let totalCyclesPaid = 0;
+  let personalCount = 0;
+  let companyCount = 0;
+  let pausedCount = 0;
+
+  const annotated = allRows.map((s) => {
+    const nextOcc = s.occurrences.find((o) => o.status !== "PAID" && o.status !== "SKIPPED") ?? null;
+    const dLeft = s.status === "ACTIVE" && nextOcc ? daysUntil(nextOcc.dueDate) : null;
+    const isOverdue = dLeft !== null && dLeft < 0;
+    const isDueSoon = dLeft !== null && dLeft >= 0 && dLeft <= 7;
+    if (isOverdue) { overdueCount += 1; pendingDueAmount += Number(s.expectedAmount || 0); }
+    if (isDueSoon) { dueSoonCount += 1; pendingDueAmount += Number(s.expectedAmount || 0); }
+    if (s.status === "ACTIVE") { activeCount += 1; monthlyBurn += toMonthly(Number(s.expectedAmount || 0), s.recurrenceUnit); }
+    else pausedCount += 1;
+    totalCyclesPaid += s.completedCycles;
+    if (s.ownerScope === "PERSONAL_OWN") personalCount += 1;
+    else companyCount += 1;
+    return { row: s, isOverdue, isDueSoon };
+  });
+
+  const q = p.search.toLowerCase();
+  const filtered = annotated
+    .filter(({ row, isOverdue, isDueSoon }) => {
+      if (filterTab === "DUE" && !(isOverdue || isDueSoon)) return false;
+      if (filterTab === "PERSONAL" && row.ownerScope !== "PERSONAL_OWN") return false;
+      if (filterTab === "COMPANY" && row.ownerScope === "PERSONAL_OWN") return false;
+      if (filterTab === "PAUSED" && row.status === "ACTIVE") return false;
+      if (q) {
+        const hay = `${row.title} ${row.scheduleCode} ${row.vendorOrPayee || ""} ${row.referenceOrConsumerNo || ""} ${row.ownerScope}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    })
+    .map((x) => x.row);
+
+  const { items, total } = paginateArray(filtered, p);
+  return sendPaginated(res, items, total, p, {
+    summary: {
+      totalAll: allRows.length,
+      overdueCount,
+      dueSoonCount,
+      pendingDueCount: overdueCount + dueSoonCount,
+      pendingDueAmount: Math.round(pendingDueAmount),
+      activeCount,
+      monthlyBurn: Math.round(monthlyBurn),
+      totalCyclesPaid,
+      personalCount,
+      companyCount,
+      pausedCount,
+    },
+  });
 });
 
 export const createSchedules = asyncHandler(async (req, res) => {

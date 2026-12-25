@@ -1,5 +1,6 @@
 import { asyncHandler } from "../../shared/asyncHandler";
 import { sendSuccess } from "../../shared/response";
+import { parsePagination, sendPaginated } from "../../shared/pagination";
 import { toPublicUploadUrl } from "../../shared/middleware/upload";
 import { restoreEntity } from "./recycleBin.service";
 
@@ -22,15 +23,13 @@ export const uploadFiles = asyncHandler(async (req, res) => {
   });
 
 export const listFiles = asyncHandler(async (req, res) => {
-  const rows = await req.tenantDb.fileAttachment.findMany({
-    where: {
-      ...(req.query.entityType ? { entityType: String(req.query.entityType) } : {}),
-      ...(req.query.entityId ? { entityId: String(req.query.entityId) } : {}),
-    },
-    include: { uploadedBy: { select: { id: true, fullName: true, avatarUrl: true } } },
-    orderBy: { createdAt: "desc" },
-  });
-  return sendSuccess(res, rows);
+  const p = parsePagination(req, { defaultLimit: 15 });
+  const where = { ...(req.query.entityType ? { entityType: String(req.query.entityType) } : {}), ...(req.query.entityId ? { entityId: String(req.query.entityId) } : {}) };
+  const [rows, total] = await Promise.all([
+    req.tenantDb.fileAttachment.findMany({ where, include: { uploadedBy: { select: { id: true, fullName: true, avatarUrl: true } } }, orderBy: { createdAt: "desc" }, skip: p.skip, take: p.take }),
+    req.tenantDb.fileAttachment.count({ where }),
+  ]);
+  return sendPaginated(res, rows, total, p);
 });
 
 export const deleteFiles = asyncHandler(async (req, res) => {
@@ -40,16 +39,13 @@ export const deleteFiles = asyncHandler(async (req, res) => {
 
 // --- Project & Digital Marketing Timesheets ---
 export const listTimesheets = asyncHandler(async (req, res) => {
-  const rows = await req.tenantDb.workTimesheetLog.findMany({
-    where: {
-      ...(req.query.projectId ? { projectId: String(req.query.projectId) } : {}),
-      ...(req.query.engagementId ? { engagementId: String(req.query.engagementId) } : {}),
-      ...(req.query.userId ? { userId: String(req.query.userId) } : {}),
-    },
-    include: { user: { select: { id: true, fullName: true, avatarUrl: true } } },
-    orderBy: [{ workDate: "desc" }, { createdAt: "desc" }],
-  });
-  return sendSuccess(res, rows);
+  const p = parsePagination(req, { defaultLimit: 20 });
+  const where = { ...(req.query.projectId ? { projectId: String(req.query.projectId) } : {}), ...(req.query.engagementId ? { engagementId: String(req.query.engagementId) } : {}), ...(req.query.userId ? { userId: String(req.query.userId) } : {}) };
+  const [rows, total] = await Promise.all([
+    req.tenantDb.workTimesheetLog.findMany({ where, include: { user: { select: { id: true, fullName: true, avatarUrl: true } } }, orderBy: [{ workDate: "desc" }, { createdAt: "desc" }], skip: p.skip, take: p.take }),
+    req.tenantDb.workTimesheetLog.count({ where }),
+  ]);
+  return sendPaginated(res, rows, total, p);
 });
 
 export const createTimesheets = asyncHandler(async (req, res) => {
@@ -91,11 +87,13 @@ export const deleteTimesheets = asyncHandler(async (req, res) => {
 
 // --- Calendar Events ---
 export const listEvents = asyncHandler(async (req, res) => {
-  const rows = await req.tenantDb.calendarEvent.findMany({
-    where: { userId: req.user!.sub },
-    orderBy: { startAt: "asc" },
-  });
-  return sendSuccess(res, rows);
+  const p = parsePagination(req, { defaultLimit: 15 });
+  const where = { userId: req.user!.sub };
+  const [rows, total] = await Promise.all([
+    req.tenantDb.calendarEvent.findMany({ where, orderBy: { startAt: "asc" }, skip: p.skip, take: p.take }),
+    req.tenantDb.calendarEvent.count({ where }),
+  ]);
+  return sendPaginated(res, rows, total, p);
 });
 
 export const createEvents = asyncHandler(async (req, res) => {
@@ -116,10 +114,13 @@ export const createEvents = asyncHandler(async (req, res) => {
 
 // --- Personal Notes ---
 export const listNotes = asyncHandler(async (req, res) => {
-  return sendSuccess(res, await req.tenantDb.userNote.findMany({
-    where: { userId: req.user!.sub },
-    orderBy: [{ isPinned: "desc" }, { updatedAt: "desc" }],
-  }));
+  const p = parsePagination(req, { defaultLimit: 15 });
+  const where = { userId: req.user!.sub };
+  const [rows, total] = await Promise.all([
+    req.tenantDb.userNote.findMany({ where, orderBy: [{ isPinned: "desc" }, { updatedAt: "desc" }], skip: p.skip, take: p.take }),
+    req.tenantDb.userNote.count({ where }),
+  ]);
+  return sendPaginated(res, rows, total, p);
 });
 
 export const createNotes = asyncHandler(async (req, res) => {
@@ -128,20 +129,16 @@ export const createNotes = asyncHandler(async (req, res) => {
 
 // --- Internal Team Messages ---
 export const listMessages = asyncHandler(async (req, res) => {
+  const p = parsePagination(req, { defaultLimit: 20 });
   const peerId = req.query.peerId ? String(req.query.peerId) : undefined;
-  const rows = await req.tenantDb.internalMessage.findMany({
-    where: peerId
-      ? {
-          OR: [
-            { senderId: req.user!.sub, receiverId: peerId },
-            { senderId: peerId, receiverId: req.user!.sub },
-          ],
-        }
-      : { OR: [{ senderId: req.user!.sub }, { receiverId: req.user!.sub }] },
-    orderBy: { sentAt: "asc" },
-    take: 200,
-  });
-  return sendSuccess(res, rows);
+  const where = peerId
+    ? { OR: [{ senderId: req.user!.sub, receiverId: peerId }, { senderId: peerId, receiverId: req.user!.sub }] }
+    : { OR: [{ senderId: req.user!.sub }, { receiverId: req.user!.sub }] };
+  const [rows, total] = await Promise.all([
+    req.tenantDb.internalMessage.findMany({ where, orderBy: { sentAt: "desc" }, skip: p.skip, take: p.take }),
+    req.tenantDb.internalMessage.count({ where }),
+  ]);
+  return sendPaginated(res, rows, total, p);
 });
 
 export const createMessages = asyncHandler(async (req, res) => {
@@ -153,35 +150,32 @@ export const createMessages = asyncHandler(async (req, res) => {
 
 // --- Activity Logs ---
 export const listActivityLogs = asyncHandler(async (req, res) => {
-  const page = Math.max(1, Number(req.query.page || 1));
-  const limit = Math.min(100, Math.max(1, Number(req.query.limit || 30)));
+  const p = parsePagination(req, { defaultLimit: 20 });
   const where = {
     ...(req.query.moduleCode ? { moduleCode: String(req.query.moduleCode) } : {}),
     ...(req.query.entityId ? { entityId: String(req.query.entityId) } : {}),
+    ...(p.search ? { OR: [{ moduleCode: { contains: p.search } }, { action: { contains: p.search } }, { description: { contains: p.search } }] } : {}),
   };
   const [items, total] = await Promise.all([
-    req.tenantDb.activityLog.findMany({
-      where,
-      include: { user: { select: { id: true, fullName: true, email: true } } },
-      orderBy: { createdAt: "desc" },
-      skip: (page - 1) * limit,
-      take: limit,
-    }),
+    req.tenantDb.activityLog.findMany({ where, include: { user: { select: { id: true, fullName: true, email: true } } }, orderBy: { createdAt: "desc" }, skip: p.skip, take: p.take }),
     req.tenantDb.activityLog.count({ where }),
   ]);
-  return sendSuccess(res, items, "Activity logs fetched", 200, { total, page, limit });
+  return sendPaginated(res, items, total, p, undefined, "Activity logs fetched");
 });
 
 // --- Recycle Bin ---
 export const listRecycleBin = asyncHandler(async (req, res) => {
-  const rows = await req.tenantDb.recycleBinEntry.findMany({
-    where: {
-      restoredAt: null,
-      ...(req.query.moduleCode ? { moduleCode: String(req.query.moduleCode) } : {}),
-    },
-    orderBy: { deletedAt: "desc" },
-  });
-  return sendSuccess(res, rows);
+  const p = parsePagination(req, { defaultLimit: 15 });
+  const where = {
+    restoredAt: null,
+    ...(req.query.moduleCode ? { moduleCode: String(req.query.moduleCode) } : {}),
+    ...(p.search ? { OR: [{ moduleCode: { contains: p.search } }, { displayTitle: { contains: p.search } }] } : {}),
+  };
+  const [rows, total] = await Promise.all([
+    req.tenantDb.recycleBinEntry.findMany({ where, orderBy: { deletedAt: "desc" }, skip: p.skip, take: p.take }),
+    req.tenantDb.recycleBinEntry.count({ where }),
+  ]);
+  return sendPaginated(res, rows, total, p);
 });
 
 export const restoreRecycleBin = asyncHandler(async (req, res) => {

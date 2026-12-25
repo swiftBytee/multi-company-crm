@@ -1,6 +1,7 @@
 import { AssetInventoryStatus, CandidateStage, DisciplinaryStatus, DocVerificationStatus, EmployeeDocType, EmploymentStatus, FnfStatus, IdCardStatus, ResignationStatus, VerifiableDocType } from "@prisma/client";
 import { asyncHandler } from "../../shared/asyncHandler";
 import { sendSuccess } from "../../shared/response";
+import { parsePagination, sendPaginated } from "../../shared/pagination";
 import { AppError } from "../../shared/errors";
 import { nextDocumentNumber, round2 } from "../../shared/finance";
 import { getFinancialYear } from "../../shared/date";
@@ -9,13 +10,15 @@ import { toPublicUploadUrl } from "../../shared/middleware/upload";
 
 // --- 1. Onboarding & KYC Documents ---
 export const listDocuments = asyncHandler(async (req, res) => {
+  const p = parsePagination(req, { defaultLimit: 15 });
   const isAdmin = req.user!.isSuperAdmin || ["super-admin", "admin", "hr-manager"].includes(req.user!.activeRoleSlug);
   const emp = await req.tenantDb.employeeProfile.findUnique({ where: { userId: req.user!.sub } });
-  return sendSuccess(res, await req.tenantDb.employeeDocument.findMany({
-    where: isAdmin ? (req.query.employeeId ? { employeeId: String(req.query.employeeId) } : {}) : { employeeId: emp?.id ?? "none" },
-    include: { employee: { include: { user: { select: { fullName: true } } } } },
-    orderBy: { createdAt: "desc" },
-  }));
+  const where = isAdmin ? (req.query.employeeId ? { employeeId: String(req.query.employeeId) } : {}) : { employeeId: emp?.id ?? "none" };
+  const [rows, total] = await Promise.all([
+    req.tenantDb.employeeDocument.findMany({ where, include: { employee: { include: { user: { select: { fullName: true } } } } }, orderBy: { createdAt: "desc" }, skip: p.skip, take: p.take }),
+    req.tenantDb.employeeDocument.count({ where }),
+  ]);
+  return sendPaginated(res, rows, total, p);
 });
 
 export const createDocuments = asyncHandler(async (req, res) => {
@@ -56,10 +59,12 @@ export const updateOnboardingTasks = asyncHandler(async (req, res) => {
 
 // --- 2. Company Assets & Allocation ---
 export const listAssets = asyncHandler(async (req, res) => {
-  return sendSuccess(res, await req.tenantDb.companyAsset.findMany({
-    include: { allocations: { where: { status: "ACTIVE" }, include: { employee: { include: { user: { select: { fullName: true } } } } } } },
-    orderBy: { createdAt: "desc" },
-  }));
+  const p = parsePagination(req, { defaultLimit: 12 });
+  const [rows, total] = await Promise.all([
+    req.tenantDb.companyAsset.findMany({ include: { allocations: { where: { status: "ACTIVE" }, include: { employee: { include: { user: { select: { fullName: true } } } } } } }, orderBy: { createdAt: "desc" }, skip: p.skip, take: p.take }),
+    req.tenantDb.companyAsset.count(),
+  ]);
+  return sendPaginated(res, rows, total, p);
 });
 
 export const createAssets = asyncHandler(async (req, res) => {
@@ -94,17 +99,15 @@ export const returnAssetAllocations = asyncHandler(async (req, res) => {
 
 // --- 3. Resignation, Exit Clearance & Full & Final (FnF) Settlement ---
 export const listResignations = asyncHandler(async (req, res) => {
+  const p = parsePagination(req, { defaultLimit: 15 });
   const isAdmin = req.user!.isSuperAdmin || ["super-admin", "admin", "hr-manager"].includes(req.user!.activeRoleSlug);
   const emp = await req.tenantDb.employeeProfile.findUnique({ where: { userId: req.user!.sub } });
-  return sendSuccess(res, await req.tenantDb.resignationRequest.findMany({
-    where: isAdmin ? {} : { employeeId: emp?.id ?? "none" },
-    include: {
-      employee: { include: { user: { select: { fullName: true } } } },
-      clearanceItems: true,
-      fnfSettlement: true,
-    },
-    orderBy: { createdAt: "desc" },
-  }));
+  const where = isAdmin ? {} : { employeeId: emp?.id ?? "none" };
+  const [rows, total] = await Promise.all([
+    req.tenantDb.resignationRequest.findMany({ where, include: { employee: { include: { user: { select: { fullName: true } } } }, clearanceItems: true, fnfSettlement: true }, orderBy: { createdAt: "desc" }, skip: p.skip, take: p.take }),
+    req.tenantDb.resignationRequest.count({ where }),
+  ]);
+  return sendPaginated(res, rows, total, p);
 });
 
 export const createResignations = asyncHandler(async (req, res) => {
@@ -212,13 +215,15 @@ export const createResignationsFnf = asyncHandler(async (req, res) => {
 export const listReimbursementCategories = asyncHandler(async (req, res) => sendSuccess(res, await req.tenantDb.reimbursementCategory.findMany()));
 
 export const listReimbursements = asyncHandler(async (req, res) => {
+  const p = parsePagination(req, { defaultLimit: 15 });
   const isAdmin = req.user!.isSuperAdmin || ["super-admin", "admin", "hr-manager"].includes(req.user!.activeRoleSlug);
   const emp = await req.tenantDb.employeeProfile.findUnique({ where: { userId: req.user!.sub } });
-  return sendSuccess(res, await req.tenantDb.reimbursementClaim.findMany({
-    where: isAdmin ? {} : { employeeId: emp?.id ?? "none" },
-    include: { employee: { include: { user: { select: { fullName: true } } } }, category: true },
-    orderBy: { createdAt: "desc" },
-  }));
+  const where = isAdmin ? {} : { employeeId: emp?.id ?? "none" };
+  const [rows, total] = await Promise.all([
+    req.tenantDb.reimbursementClaim.findMany({ where, include: { employee: { include: { user: { select: { fullName: true } } } }, category: true }, orderBy: { createdAt: "desc" }, skip: p.skip, take: p.take }),
+    req.tenantDb.reimbursementClaim.count({ where }),
+  ]);
+  return sendPaginated(res, rows, total, p);
 });
 
 export const createReimbursements = asyncHandler(async (req, res) => {
@@ -239,7 +244,15 @@ export const updateReimbursementsReview = asyncHandler(async (req, res) => {
 });
 
 // --- 5. HR Policies, Announcements, Appraisals, Warnings ---
-export const listPolicies = asyncHandler(async (req, res) => sendSuccess(res, await req.tenantDb.hrPolicy.findMany({ where: { isActive: true }, orderBy: { effectiveFrom: "desc" } })));
+export const listPolicies = asyncHandler(async (req, res) => {
+  const p = parsePagination(req, { defaultLimit: 15 });
+  const where = { isActive: true };
+  const [rows, total] = await Promise.all([
+    req.tenantDb.hrPolicy.findMany({ where, orderBy: { effectiveFrom: "desc" }, skip: p.skip, take: p.take }),
+    req.tenantDb.hrPolicy.count({ where }),
+  ]);
+  return sendPaginated(res, rows, total, p);
+});
 
 export const createPolicies = asyncHandler(async (req, res) => {
   return sendSuccess(res, await req.tenantDb.hrPolicy.create({
@@ -258,7 +271,14 @@ export const acknowledgePolicies = asyncHandler(async (req, res) => {
   return sendSuccess(res, ack, "Policy acknowledged");
 });
 
-export const listAnnouncements = asyncHandler(async (req, res) => sendSuccess(res, await req.tenantDb.companyAnnouncement.findMany({ orderBy: [{ isPinned: "desc" }, { publishAt: "desc" }] })));
+export const listAnnouncements = asyncHandler(async (req, res) => {
+  const p = parsePagination(req, { defaultLimit: 15 });
+  const [rows, total] = await Promise.all([
+    req.tenantDb.companyAnnouncement.findMany({ orderBy: [{ isPinned: "desc" }, { publishAt: "desc" }], skip: p.skip, take: p.take }),
+    req.tenantDb.companyAnnouncement.count(),
+  ]);
+  return sendPaginated(res, rows, total, p);
+});
 
 export const createAnnouncements = asyncHandler(async (req, res) => {
   return sendSuccess(res, await req.tenantDb.companyAnnouncement.create({
@@ -273,43 +293,54 @@ export const createAppraisalsCycles = asyncHandler(async (req, res) => {
 });
 
 export const listAppraisalsCycles = asyncHandler(async (req, res) => {
-  return sendSuccess(res, await req.tenantDb.appraisalCycle.findMany({
-    include: { _count: { select: { reviews: true } } },
-    orderBy: { createdAt: "desc" },
-  }));
+  const p = parsePagination(req, { defaultLimit: 15 });
+  const [rows, total] = await Promise.all([
+    req.tenantDb.appraisalCycle.findMany({ include: { _count: { select: { reviews: true } } }, orderBy: { createdAt: "desc" }, skip: p.skip, take: p.take }),
+    req.tenantDb.appraisalCycle.count(),
+  ]);
+  return sendPaginated(res, rows, total, p);
 });
 
 export const listWarnings = asyncHandler(async (req, res) => {
+  const p = parsePagination(req, { defaultLimit: 15 });
   const isAdmin = req.user!.isSuperAdmin || ["super-admin", "admin", "hr-manager"].includes(req.user!.activeRoleSlug);
   const emp = await req.tenantDb.employeeProfile.findUnique({ where: { userId: req.user!.sub } });
-  return sendSuccess(res, await req.tenantDb.disciplinaryNotice.findMany({
-    where: isAdmin ? {} : { employeeId: emp?.id ?? "none" },
-    include: { employee: { include: { user: { select: { fullName: true } } } } },
-    orderBy: { createdAt: "desc" },
-  }));
+  const where = isAdmin ? {} : { employeeId: emp?.id ?? "none" };
+  const [rows, total] = await Promise.all([
+    req.tenantDb.disciplinaryNotice.findMany({ where, include: { employee: { include: { user: { select: { fullName: true } } } } }, orderBy: { createdAt: "desc" }, skip: p.skip, take: p.take }),
+    req.tenantDb.disciplinaryNotice.count({ where }),
+  ]);
+  return sendPaginated(res, rows, total, p);
 });
 
 export const listCandidates = asyncHandler(async (req, res) => {
-  return sendSuccess(res, await req.tenantDb.jobCandidate.findMany({
-    include: { jobOpening: { select: { jobCode: true, title: true } }, interviews: true },
-    orderBy: { appliedAt: "desc" },
-  }));
+  const p = parsePagination(req, { defaultLimit: 15 });
+  const [rows, total] = await Promise.all([
+    req.tenantDb.jobCandidate.findMany({ include: { jobOpening: { select: { jobCode: true, title: true } }, interviews: true }, orderBy: { appliedAt: "desc" }, skip: p.skip, take: p.take }),
+    req.tenantDb.jobCandidate.count(),
+  ]);
+  return sendPaginated(res, rows, total, p);
 });
 
 export const listTaxDeclarations = asyncHandler(async (req, res) => {
+  const p = parsePagination(req, { defaultLimit: 15 });
   const isAdmin = req.user!.isSuperAdmin || ["super-admin", "admin", "hr-manager"].includes(req.user!.activeRoleSlug);
   const emp = await req.tenantDb.employeeProfile.findUnique({ where: { userId: req.user!.sub } });
-  return sendSuccess(res, await req.tenantDb.employeeTaxDeclaration.findMany({
-    where: isAdmin ? {} : { employeeId: emp?.id ?? "none" },
-    include: { employee: { include: { user: { select: { fullName: true } } } }, items: true },
-    orderBy: { updatedAt: "desc" },
-  }));
+  const where = isAdmin ? {} : { employeeId: emp?.id ?? "none" };
+  const [rows, total] = await Promise.all([
+    req.tenantDb.employeeTaxDeclaration.findMany({ where, include: { employee: { include: { user: { select: { fullName: true } } } }, items: true }, orderBy: { updatedAt: "desc" }, skip: p.skip, take: p.take }),
+    req.tenantDb.employeeTaxDeclaration.count({ where }),
+  ]);
+  return sendPaginated(res, rows, total, p);
 });
 
 export const listStatutoryBatches = asyncHandler(async (req, res) => {
-  return sendSuccess(res, await req.tenantDb.statutoryReturnBatch.findMany({
-    orderBy: [{ year: "desc" }, { month: "desc" }],
-  }));
+  const p = parsePagination(req, { defaultLimit: 15 });
+  const [rows, total] = await Promise.all([
+    req.tenantDb.statutoryReturnBatch.findMany({ orderBy: [{ year: "desc" }, { month: "desc" }], skip: p.skip, take: p.take }),
+    req.tenantDb.statutoryReturnBatch.count(),
+  ]);
+  return sendPaginated(res, rows, total, p);
 });
 
 export const createWarnings = asyncHandler(async (req, res) => {
@@ -334,7 +365,14 @@ export const createWarnings = asyncHandler(async (req, res) => {
 });
 
 // --- 6. Recruitment (ATS) ---
-export const listJobs = asyncHandler(async (req, res) => sendSuccess(res, await req.tenantDb.jobOpening.findMany({ include: { _count: { select: { candidates: true } } }, orderBy: { createdAt: "desc" } })));
+export const listJobs = asyncHandler(async (req, res) => {
+  const p = parsePagination(req, { defaultLimit: 15 });
+  const [rows, total] = await Promise.all([
+    req.tenantDb.jobOpening.findMany({ include: { _count: { select: { candidates: true } } }, orderBy: { createdAt: "desc" }, skip: p.skip, take: p.take }),
+    req.tenantDb.jobOpening.count(),
+  ]);
+  return sendPaginated(res, rows, total, p);
+});
 
 export const createJobs = asyncHandler(async (req, res) => {
   const jobCode = await nextDocumentNumber(req.tenantDb, { docType: "JOB", prefix: "JOB", financialYear: getFinancialYear(), branchId: req.body.branchId });

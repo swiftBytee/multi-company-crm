@@ -1,7 +1,10 @@
 import { z } from "zod";
-import { BillingCycleUnit, BillingTaxType, CommissionBasis, DiscountType, EarningSourceType, EmailPurpose, EngagementStatus, EarningStatus, ExpenseApprovalStatus, InstallmentScheduleMode, InstallmentStatus, InvoiceSourceType, InvoiceStatus, LedgerEntryType, PayoutType, Prisma, QuotationStatus, ReferralCommissionStatus, ReferralScope, RenewalFrequency, ServiceType, VerifiableDocType } from "@prisma/client";
+import { BillingCycleUnit, BillingTaxType, CommissionBasis, DiscountType, EarningSourceType, EmailPurpose, EngagementStatus, EarningStatus, ExpenseApprovalStatus, InstallmentScheduleMode, InstallmentStatus, InvoiceSourceType, InvoiceStatus, LedgerEntryType, PayoutType, Prisma, ProjectAddonStatus, QuotationStatus, ReferralCommissionStatus, ReferralScope, RenewalFrequency, ServiceType, VerifiableDocType } from "@prisma/client";
+import { generatePortalPassword, hashPassword } from "../../shared/crypto";
+import { syncWhatsappContactWithTags } from "../../core/whatsapp/whatsappPanelSync.service";
 import { asyncHandler } from "../../shared/asyncHandler";
 import { sendSuccess } from "../../shared/response";
+import { buildDateRangeFilter, mergeDateRanges, parsePagination, pickOrderBy, sendPaginated } from "../../shared/pagination";
 import { AppError } from "../../shared/errors";
 import { applyHeaderDiscount, computeLineTax, nextDocumentNumber, round2 } from "../../shared/finance";
 import { addCycles, getFinancialYear, parseFinancialYearRange } from "../../shared/date";
@@ -84,47 +87,161 @@ export const getBillableSources = asyncHandler(async (req, res) => {
 
 // --- Invoices (GST vs Non-GST + Multi-Source + Billing-Side Referral Controls) ---
 export const listInvoices = asyncHandler(async (req, res) => {
+  const p = parsePagination(req, { defaultLimit: 15, defaultSortBy: "createdAt" });
   const branchWhere = req.user!.linkedClientId ? {} : await buildBranchScopeWhere(req);
+  const fyRange = parseFinancialYearRange(req.query.financialYear ? String(req.query.financialYear) : null);
+  const dateRange = mergeDateRanges(fyRange, buildDateRangeFilter(p));
+  const nowUtc = new Date();
+  const todayStart = new Date(Date.UTC(nowUtc.getUTCFullYear(), nowUtc.getUTCMonth(), nowUtc.getUTCDate()));
+
+  const filterTab = String(req.query.filterTab || "").toUpperCase();
+  const paymentPlan = String(req.query.paymentPlan || "").toUpperCase();
+  const sourceType = req.query.sourceType ? String(req.query.sourceType) as InvoiceSourceType : undefined;
+
+  const baseScopeWhere = {
+    deletedAt: null,
+    ...(req.user!.linkedClientId ? { clientId: req.user!.linkedClientId } : {}),
+    ...branchWhere,
+    ...(fyRange ? { invoiceDate: fyRange } : {}),
+  };
+
+  const andClauses: Array<Record<string, unknown>> = [];
+  if (filterTab === "EMI" || paymentPlan === "EMI") {
+    andClauses.push({
+      OR: [
+        { paymentScheduleJson: { not: Prisma.JsonNull } },
+        { installments: { some: {} } },
+      ],
+    });
+  } else if (paymentPlan === "FULL") {
+    andClauses.push({
+      paymentScheduleJson: { equals: Prisma.JsonNull },
+      installments: { none: {} },
+    });
+  }
+  if (filterTab === "OVERDUE" || req.query.overdueOnly === "true") {
+    andClauses.push({
+      status: { not: InvoiceStatus.CANCELLED },
+      balanceDue: { gt: 0 },
+      OR: [{ status: InvoiceStatus.OVERDUE }, { dueDate: { lt: todayStart } }],
+    });
+  }
+  if (p.search) {
+    andClauses.push({
+      OR: [
+        { invoiceNo: { contains: p.search } },
+        { notes: { contains: p.search } },
+        { client: { companyName: { contains: p.search } } },
+        { client: { clientCode: { contains: p.search } } },
+        { client: { phone: { contains: p.search } } },
+        { project: { projectCode: { contains: p.search } } },
+        { project: { title: { contains: p.search } } },
+        { engagement: { engagementCode: { contains: p.search } } },
+      ],
+    });
+  }
+
   const where = {
     deletedAt: null,
     ...(req.user!.linkedClientId ? { clientId: req.user!.linkedClientId } : {}),
     ...branchWhere,
-    ...(req.query.billingType ? { billingType: String(req.query.billingType) as BillingTaxType } : {}),
+    ...(req.query.billingType
+      ? { billingType: String(req.query.billingType) as BillingTaxType }
+      : filterTab === "GST"
+        ? { billingType: BillingTaxType.GST }
+        : filterTab === "NON_GST"
+          ? { billingType: BillingTaxType.NON_GST }
+          : {}),
     ...(req.query.clientId ? { clientId: String(req.query.clientId) } : {}),
-    ...(req.query.isReferred === "true" ? { isReferred: true } : {}),
+    ...(req.query.isReferred === "true" || filterTab === "REFERRED" ? { isReferred: true } : {}),
     ...(req.query.status ? { status: String(req.query.status) as InvoiceStatus } : {}),
+    ...(sourceType ? { sourceType } : {}),
     ...(req.query.primaryCategoryId ? { primaryCategoryId: String(req.query.primaryCategoryId) } : {}),
-    ...(parseFinancialYearRange(req.query.financialYear ? String(req.query.financialYear) : null) ? { invoiceDate: parseFinancialYearRange(String(req.query.financialYear))! } : {}),
+    ...(dateRange ? { invoiceDate: dateRange } : {}),
+    ...(andClauses.length ? { AND: andClauses } : {}),
   };
-  return sendSuccess(res, await req.tenantDb.invoice.findMany({
-    where,
-    include: {
-      branch: { select: { id: true, branchCode: true, name: true } },
-      subBranch: { select: { id: true, subBranchCode: true, name: true } },
-      client: { select: { id: true, clientCode: true, companyName: true, primaryContact: true, designation: true, proprietorName: true, dateOfBirth: true, phone: true, email: true, gstin: true } },
-      primaryCategory: { select: { id: true, name: true, slug: true } },
-      billingProfile: { select: { id: true, profileName: true, gstLayoutStyle: true, nonGstLayoutStyle: true } },
-      referredByUser: { select: { id: true, fullName: true, email: true } },
-      project: { select: { id: true, projectCode: true, title: true } },
-      engagement: {
-        select: {
-          id: true,
-          engagementCode: true,
-          scheduleMode: true,
-          totalServiceCycles: true,
-          advanceCyclesPaid: true,
-          service: { select: { name: true } },
-          plan: { select: { name: true } },
+
+  const orderBy = pickOrderBy(p, ["createdAt", "invoiceDate", "dueDate", "invoiceNo", "grandTotal", "balanceDue", "status"], { createdAt: "desc" });
+
+  const [rows, total, kpiAgg, allCount, gstCount, nonGstCount, referredCount, emiCount, overdueAgg] = await Promise.all([
+    req.tenantDb.invoice.findMany({
+      where,
+      include: {
+        branch: { select: { id: true, branchCode: true, name: true } },
+        subBranch: { select: { id: true, subBranchCode: true, name: true } },
+        client: { select: { id: true, clientCode: true, companyName: true, primaryContact: true, designation: true, proprietorName: true, dateOfBirth: true, phone: true, email: true, gstin: true } },
+        primaryCategory: { select: { id: true, name: true, slug: true } },
+        billingProfile: { select: { id: true, profileName: true, gstLayoutStyle: true, nonGstLayoutStyle: true } },
+        referredByUser: { select: { id: true, fullName: true, email: true } },
+        project: { select: { id: true, projectCode: true, title: true } },
+        engagement: {
+          select: {
+            id: true,
+            engagementCode: true,
+            scheduleMode: true,
+            totalServiceCycles: true,
+            advanceCyclesPaid: true,
+            service: { select: { name: true } },
+            plan: { select: { name: true } },
+          },
         },
+        quotation: { select: { id: true, quotationNo: true } },
+        legalRecord: { select: { id: true, recordCode: true, title: true } },
+        installments: { orderBy: { installmentNo: "asc" } },
+        items: true,
+        receipts: { orderBy: { paidAt: "desc" } },
       },
-      quotation: { select: { id: true, quotationNo: true } },
-      legalRecord: { select: { id: true, recordCode: true, title: true } },
-      installments: { orderBy: { installmentNo: "asc" } },
-      items: true,
-      receipts: { orderBy: { paidAt: "desc" } },
+      orderBy,
+      skip: p.skip,
+      take: p.take,
+    }),
+    req.tenantDb.invoice.count({ where }),
+    req.tenantDb.invoice.aggregate({
+      where: { ...baseScopeWhere, status: { not: InvoiceStatus.CANCELLED } },
+      _sum: { grandTotal: true, amountPaid: true, balanceDue: true },
+    }),
+    req.tenantDb.invoice.count({ where: baseScopeWhere }),
+    req.tenantDb.invoice.count({ where: { ...baseScopeWhere, billingType: BillingTaxType.GST } }),
+    req.tenantDb.invoice.count({ where: { ...baseScopeWhere, billingType: BillingTaxType.NON_GST } }),
+    req.tenantDb.invoice.count({ where: { ...baseScopeWhere, isReferred: true } }),
+    req.tenantDb.invoice.count({
+      where: {
+        ...baseScopeWhere,
+        OR: [{ paymentScheduleJson: { not: Prisma.JsonNull } }, { installments: { some: {} } }],
+      },
+    }),
+    req.tenantDb.invoice.aggregate({
+      where: {
+        ...baseScopeWhere,
+        status: { not: InvoiceStatus.CANCELLED },
+        balanceDue: { gt: 0 },
+        OR: [{ status: InvoiceStatus.OVERDUE }, { dueDate: { lt: todayStart } }],
+      },
+      _count: { _all: true },
+      _sum: { balanceDue: true },
+    }),
+  ]);
+
+  const totalInvoiced = Math.round(Number(kpiAgg._sum.grandTotal || 0));
+  const totalCollected = Math.round(Number(kpiAgg._sum.amountPaid || 0));
+  const totalReceivable = Math.round(Number(kpiAgg._sum.balanceDue || 0));
+  const overdueDueNowTotal = Math.round(Number(overdueAgg._sum.balanceDue || 0));
+
+  return sendPaginated(res, rows, total, p, {
+    summary: {
+      allCount,
+      gstCount,
+      nonGstCount,
+      referredCount,
+      emiCount,
+      overdueCount: overdueAgg._count._all,
+      totalInvoiced,
+      totalCollected,
+      totalReceivable,
+      overdueDueNowTotal,
+      futureEmiTotal: Math.max(0, totalReceivable - overdueDueNowTotal),
     },
-    orderBy: { createdAt: "desc" },
-  }));
+  });
 });
 
 export const getInvoicesById = asyncHandler(async (req, res) => {
@@ -391,6 +508,7 @@ export const updateInvoices = asyncHandler(async (req, res) => {
         quotationId: b.quotationId !== undefined ? b.quotationId : existing.quotationId,
         legalRecordId: b.legalRecordId !== undefined ? b.legalRecordId : existing.legalRecordId,
         dueDate: nextDueDate,
+        ...(b.showDueDate !== undefined ? { showDueDate: Boolean(b.showDueDate) } : {}),
         placeOfSupplyStateCode: effClient.stateCode ?? effProfile.stateCode,
         discountType: effDiscType,
         discountValue: effDiscVal,
@@ -454,6 +572,18 @@ export const updateInvoices = asyncHandler(async (req, res) => {
   });
 
   await syncInvoiceReminders(req.tenantDb, updated.id);
+  if (req.body.sendImmediately) {
+    const updatedClient = await req.tenantDb.client.findUnique({ where: { id: updated.clientId } });
+    const verifyUrl = await buildVerifyUrl(req.tenantDb, updated.billingType === BillingTaxType.GST ? "GST_INVOICE" : "NON_GST_INVOICE", updated.invoiceNo, updated.publicVerifyToken);
+    void dispatchMultiChannelMessage(req.tenantDb, {
+      branchId: updated.branchId, subBranchId: updated.subBranchId, purpose: EmailPurpose.BILLING_INVOICE,
+      toEmail: updatedClient?.email, toPhone: updatedClient?.whatsappPhone || updatedClient?.phone, recipientName: updatedClient?.primaryContact || updatedClient?.companyName,
+      subject: `Updated Invoice ${updated.invoiceNo} — ₹${Number(updated.grandTotal).toLocaleString("en-IN")}`,
+      htmlBody: `<p>Dear ${updatedClient?.primaryContact || updatedClient?.companyName || "Client"},</p><p>Please find your updated invoice <b>${updated.invoiceNo}</b> for <b>₹${Number(updated.grandTotal).toLocaleString("en-IN")}</b>.</p><p><a href="${verifyUrl}">View &amp; Verify Invoice Online</a></p>`,
+      textBody: `Updated Invoice ${updated.invoiceNo} for ₹${Number(updated.grandTotal).toLocaleString("en-IN")}. View online: ${verifyUrl}`,
+      templateCode: "INVOICE_DISPATCH", entityType: "Invoice", entityId: updated.id, sentByUserId: req.user!.sub,
+    });
+  }
   return sendSuccess(res, updated, "Invoice fully updated");
 });
 
@@ -628,35 +758,111 @@ export const createReceiptsReverse = asyncHandler(async (req, res) => {
 });
 
 export const listReceipts = asyncHandler(async (req, res) => {
+  const p = parsePagination(req, { defaultLimit: 15, defaultSortBy: "paidAt" });
   const branchOnlyWhere = req.user!.linkedClientId ? {} : await buildBranchOnlyWhere(req);
   const fyRange = parseFinancialYearRange(req.query.financialYear ? String(req.query.financialYear) : null);
-  return sendSuccess(res, await req.tenantDb.paymentReceipt.findMany({
-    where: {
-      ...(req.user!.linkedClientId ? { clientId: req.user!.linkedClientId } : {}),
-      ...branchOnlyWhere,
-      ...(req.query.invoiceId ? { invoiceId: String(req.query.invoiceId) } : {}),
-      ...(req.query.paymentMode ? { paymentMode: String(req.query.paymentMode) } : {}),
-      ...(fyRange ? { paidAt: { gte: fyRange.gte, lte: fyRange.lte } } : {}),
-    },
-    include: {
-      client: { select: { id: true, companyName: true } },
-      invoice: { select: { id: true, invoiceNo: true, billingType: true } },
-      collectedBy: { select: { id: true, fullName: true } },
-    },
-    orderBy: { paidAt: "desc" },
-    take: 200,
-  }));
+  const dateRange = mergeDateRanges(fyRange, buildDateRangeFilter(p));
+  const billingType = req.query.billingType ? String(req.query.billingType) as BillingTaxType : undefined;
+
+  const where = {
+    ...(req.user!.linkedClientId ? { clientId: req.user!.linkedClientId } : {}),
+    ...branchOnlyWhere,
+    ...(req.query.invoiceId ? { invoiceId: String(req.query.invoiceId) } : {}),
+    ...(req.query.paymentMode ? { paymentMode: String(req.query.paymentMode) } : {}),
+    ...(billingType ? { invoice: { billingType } } : {}),
+    ...(dateRange ? { paidAt: dateRange } : {}),
+    ...(p.search
+      ? {
+          OR: [
+            { receiptNo: { contains: p.search } },
+            { transactionId: { contains: p.search } },
+            { paymentMode: { contains: p.search } },
+            { client: { companyName: { contains: p.search } } },
+            { invoice: { invoiceNo: { contains: p.search } } },
+          ],
+        }
+      : {}),
+  };
+  const orderBy = pickOrderBy(p, ["paidAt", "receiptNo", "amount", "paymentMode"], { paidAt: "desc" });
+  const [rows, total] = await Promise.all([
+    req.tenantDb.paymentReceipt.findMany({
+      where,
+      include: {
+        client: { select: { id: true, companyName: true } },
+        invoice: { select: { id: true, invoiceNo: true, billingType: true } },
+        collectedBy: { select: { id: true, fullName: true } },
+      },
+      orderBy,
+      skip: p.skip,
+      take: p.take,
+    }),
+    req.tenantDb.paymentReceipt.count({ where }),
+  ]);
+  return sendPaginated(res, rows, total, p);
 });
 
 export const createInvoices = asyncHandler(async (req, res) => {
   const b = req.body;
   await assertBranchAccess(req, b.branchId, b.subBranchId);
-  const [profile, client] = await Promise.all([
-    req.tenantDb.billingDesignProfile.findUnique({ where: { id: b.billingProfileId } }),
-    req.tenantDb.client.findUnique({ where: { id: b.clientId } }),
-  ]);
+  const profile = await req.tenantDb.billingDesignProfile.findUnique({ where: { id: b.billingProfileId } });
   if (!profile) throw new AppError(404, "Billing design profile not found");
-  if (!client) throw new AppError(404, "Client not found");
+
+  let resolvedClientId: string = b.clientId || "";
+  let instantCreatedClient: { id: string; clientCode: string; companyName: string; portalPassword: string | null } | null = null;
+  let client = resolvedClientId ? await req.tenantDb.client.findUnique({ where: { id: resolvedClientId } }) : null;
+
+  if (!client && b.instantClient) {
+    const ic = b.instantClient;
+    const normEmail = ic.email ? String(ic.email).trim().toLowerCase() : null;
+    const portalPass = normEmail ? generatePortalPassword(10) : null;
+    const newClientCode = await nextDocumentNumber(req.tenantDb, { docType: "CLIENT", prefix: "CL", financialYear: getFinancialYear(), branchId: b.branchId });
+    client = await req.tenantDb.client.create({
+      data: {
+        clientCode: newClientCode,
+        branchId: b.branchId,
+        subBranchId: b.subBranchId ?? null,
+        companyName: String(ic.companyName).trim(),
+        primaryContact: String(ic.primaryContact).trim(),
+        phone: String(ic.phone).trim(),
+        whatsappPhone: ic.whatsappPhone ? String(ic.whatsappPhone).trim() : String(ic.phone).trim(),
+        email: normEmail,
+        dateOfBirth: ic.dateOfBirth ? new Date(ic.dateOfBirth) : null,
+        gstin: ic.gstin ? String(ic.gstin).trim().toUpperCase() : null,
+        billingAddress: ic.billingAddress ? String(ic.billingAddress).trim() : null,
+        city: ic.city ? String(ic.city).trim() : null,
+        state: ic.state ? String(ic.state).trim() : null,
+        stateCode: ic.stateCode ? String(ic.stateCode).trim() : null,
+        pincode: ic.pincode ? String(ic.pincode).trim() : null,
+        portalEnabled: Boolean(normEmail),
+        ...(portalPass ? { portalPasswordHash: hashPassword(portalPass) } : {}),
+      },
+    });
+    resolvedClientId = client.id;
+    instantCreatedClient = { id: client.id, clientCode: client.clientCode, companyName: client.companyName, portalPassword: portalPass };
+    if (normEmail) {
+      await req.tenantDb.tenantUserRef.upsert({
+        where: { masterUserId: `client:${client.id}` },
+        update: { fullName: client.primaryContact || client.companyName, email: normEmail, phone: client.phone, linkedClientId: client.id, isActive: true },
+        create: { masterUserId: `client:${client.id}`, fullName: client.primaryContact || client.companyName, email: normEmail, phone: client.phone, linkedClientId: client.id, isSuperAdmin: false, isActive: true },
+      });
+    }
+    const settings = await req.tenantDb.companyGeneralSetting.findFirst({ select: { companyName: true } });
+    const coName = settings?.companyName || "Saampark";
+    const portalUrl = `https://${req.tenantDomain}/client-login`;
+    const credHtml = portalPass && normEmail ? `<p><b>Client Portal:</b> <a href="${portalUrl}">${portalUrl}</a><br/><b>Email:</b> ${normEmail}<br/><b>Password:</b> <code>${portalPass}</code></p>` : "";
+    const credText = portalPass && normEmail ? ` Client Portal: ${portalUrl} | Email: ${normEmail} | Password: ${portalPass}` : "";
+    void dispatchMultiChannelMessage(req.tenantDb, {
+      branchId: client.branchId, subBranchId: client.subBranchId, purpose: EmailPurpose.DEFAULT,
+      toEmail: client.email, toPhone: client.whatsappPhone || client.phone, recipientName: client.primaryContact,
+      subject: `Welcome to ${coName} — Account & Client Portal Activated (${client.clientCode})`,
+      htmlBody: `<p>Dear ${client.primaryContact},</p><p>Warm greetings from <strong>${coName}</strong>! Your client profile for <strong>${client.companyName}</strong> (${client.clientCode}) is now active.</p>${credHtml}`,
+      textBody: `Welcome to ${coName}, ${client.primaryContact}! Your client account (${client.clientCode}) is active.${credText}`,
+      templateCode: "INSTANT_BILLING_CLIENT_WELCOME", entityType: "Client", entityId: client.id, sentByUserId: req.user!.sub,
+    });
+    void syncWhatsappContactWithTags({ phone: client.whatsappPhone || client.phone, name: client.primaryContact || client.companyName, email: client.email, company: client.companyName, addTags: [{ name: "Client", color: "#10b981" }], removeTagNamesOrPrefixes: ["Lead: "] });
+  }
+  if (!client) throw new AppError(404, "Select an existing client or enter Instant Client details");
+  b.clientId = client.id;
 
   let subtotal = 0, cgst = 0, sgst = 0, igst = 0;
   const computedItems = b.items.map((it: {
@@ -1014,6 +1220,7 @@ export const createInvoices = asyncHandler(async (req, res) => {
         amountPaid: 0,
         balanceDue: grandTotal,
         status: InvoiceStatus.UNPAID,
+        showDueDate: b.showDueDate !== false,
         isReferred: b.isReferred,
         referredByUserId: b.isReferred ? b.referredByUserId ?? null : null,
         externalReferrerName: b.isReferred ? b.externalReferrerName ?? null : null,
@@ -1043,6 +1250,12 @@ export const createInvoices = asyncHandler(async (req, res) => {
       await tx.legalRenewalHistory.updateMany({
         where: { id: b.legalRenewalId },
         data: { linkedInvoiceId: inv.id },
+      });
+    }
+    if (b.projectAddonId) {
+      await tx.projectAddon.updateMany({
+        where: { id: b.projectAddonId },
+        data: { invoiceId: inv.id, status: ProjectAddonStatus.INVOICED },
       });
     }
 
@@ -1094,7 +1307,20 @@ export const createInvoices = asyncHandler(async (req, res) => {
   }
   const verifyUrl = await buildVerifyUrl(req.tenantDb, docTypeKey, created.invoiceNo, created.publicVerifyToken);
   const qrDataUrl = await generateQrDataUrl(verifyUrl);
-  return sendSuccess(res, { ...created, verifyUrl, qrDataUrl, autoCreated }, "Invoice created", 201);
+  let dispatched = false;
+  if (b.sendImmediately) {
+    const dueStr = created.showDueDate ? ` (Due: ${created.dueDate.toISOString().slice(0, 10).split("-").reverse().join("/")})` : "";
+    await dispatchMultiChannelMessage(req.tenantDb, {
+      branchId: created.branchId, subBranchId: created.subBranchId, purpose: EmailPurpose.BILLING_INVOICE,
+      toEmail: client.email, toPhone: client.whatsappPhone || client.phone, recipientName: client.primaryContact || client.companyName,
+      subject: `Invoice ${created.invoiceNo} — ₹${Number(created.grandTotal).toLocaleString("en-IN")}`,
+      htmlBody: `<p>Dear ${client.primaryContact || client.companyName},</p><p>Please find your invoice <b>${created.invoiceNo}</b> for <b>₹${Number(created.grandTotal).toLocaleString("en-IN")}</b>${dueStr}.</p><p><a href="${verifyUrl}">View &amp; Download Verified Invoice</a></p>`,
+      textBody: `Invoice ${created.invoiceNo} issued for ₹${Number(created.grandTotal).toLocaleString("en-IN")}${dueStr}. View online: ${verifyUrl}`,
+      templateCode: "INVOICE_DISPATCH", entityType: "Invoice", entityId: created.id, sentByUserId: req.user!.sub,
+    });
+    dispatched = true;
+  }
+  return sendSuccess(res, { ...created, verifyUrl, qrDataUrl, autoCreated, instantCreatedClient, dispatched }, dispatched ? "Invoice created & sent to client" : "Invoice created", 201);
 });
 
 // Manage/Update Referral Attribution on an Existing Invoice
@@ -1261,6 +1487,10 @@ export const createReceipts = asyncHandler(async (req, res) => {
           clientFullPaidAt: new Date(),
         },
       });
+      await tx.projectAddon.updateMany({
+        where: { invoiceId: inv.id, status: ProjectAddonStatus.INVOICED },
+        data: { status: ProjectAddonStatus.PAID },
+      });
     }
 
     await tx.publicQrDocument.updateMany({
@@ -1317,11 +1547,31 @@ export const createReceipts = asyncHandler(async (req, res) => {
 
 // --- Financial Accounts & Ledger ---
 export const listAccounts = asyncHandler(async (req, res) => {
+  const p = parsePagination(req, { defaultLimit: 15 });
   const branchWhere = await buildBranchScopeWhere(req);
-  return sendSuccess(res, await req.tenantDb.financialAccount.findMany({
-    where: branchWhere,
-    include: { transactions: { orderBy: { transactionDate: "desc" }, take: 20 } },
-  }));
+  const where = {
+    ...branchWhere,
+    ...(p.search
+      ? {
+          OR: [
+            { accountName: { contains: p.search } },
+            { bankName: { contains: p.search } },
+            { upiId: { contains: p.search } },
+          ],
+        }
+      : {}),
+  };
+  const [rows, total] = await Promise.all([
+    req.tenantDb.financialAccount.findMany({
+      where,
+      include: { transactions: { orderBy: { transactionDate: "desc" }, take: 10 } },
+      orderBy: { createdAt: "desc" },
+      skip: p.skip,
+      take: p.take,
+    }),
+    req.tenantDb.financialAccount.count({ where }),
+  ]);
+  return sendPaginated(res, rows, total, p);
 });
 
 export const createAccounts = asyncHandler(async (req, res) => {
@@ -1345,39 +1595,67 @@ export const createExpenseCategories = asyncHandler(async (req, res) => {
 });
 
 export const listExpenses = asyncHandler(async (req, res) => {
+  const p = parsePagination(req, { defaultLimit: 15, defaultSortBy: "expenseDate" });
   const branchWhere = await buildBranchScopeWhere(req);
   const fyRange = parseFinancialYearRange(req.query.financialYear ? String(req.query.financialYear) : null);
-  return sendSuccess(res, await req.tenantDb.expense.findMany({
-    where: {
-      deletedAt: null,
-      ...branchWhere,
-      ...(req.query.categoryId ? { categoryId: String(req.query.categoryId) } : {}),
-      ...(req.query.paymentMode ? { paymentMode: String(req.query.paymentMode) } : {}),
-      ...(req.query.approvalStatus ? { approvalStatus: String(req.query.approvalStatus) as ExpenseApprovalStatus } : {}),
-      ...(fyRange ? { expenseDate: { gte: fyRange.gte, lte: fyRange.lte } } : {}),
-    },
-    include: { category: true, branch: { select: { id: true, name: true, branchCode: true } }, subBranch: { select: { id: true, name: true } } },
-    orderBy: { expenseDate: "desc" },
-  }));
+  const dateRange = mergeDateRanges(fyRange, buildDateRangeFilter(p));
+  const categoryName = req.query.categoryName ? String(req.query.categoryName) : "";
+
+  const where = {
+    deletedAt: null,
+    ...branchWhere,
+    ...(req.query.categoryId ? { categoryId: String(req.query.categoryId) } : {}),
+    ...(categoryName ? { category: { name: categoryName } } : {}),
+    ...(req.query.paymentMode ? { paymentMode: { contains: String(req.query.paymentMode) } } : {}),
+    ...(req.query.approvalStatus ? { approvalStatus: String(req.query.approvalStatus) as ExpenseApprovalStatus } : {}),
+    ...(dateRange ? { expenseDate: dateRange } : {}),
+    ...(p.search
+      ? {
+          OR: [
+            { expenseCode: { contains: p.search } },
+            { title: { contains: p.search } },
+            { vendorName: { contains: p.search } },
+            { paymentMode: { contains: p.search } },
+            { category: { name: { contains: p.search } } },
+            { branch: { name: { contains: p.search } } },
+          ],
+        }
+      : {}),
+  };
+  const orderBy = pickOrderBy(p, ["expenseDate", "expenseCode", "title", "amount", "paymentMode", "approvalStatus"], { expenseDate: "desc" });
+  const [rows, total] = await Promise.all([
+    req.tenantDb.expense.findMany({
+      where,
+      include: { category: true, branch: { select: { id: true, name: true, branchCode: true } }, subBranch: { select: { id: true, name: true } } },
+      orderBy,
+      skip: p.skip,
+      take: p.take,
+    }),
+    req.tenantDb.expense.count({ where }),
+  ]);
+  return sendPaginated(res, rows, total, p);
 });
 
 export const createExpenses = asyncHandler(async (req, res) => {
   const b = z.object({
     branchId: z.string().uuid(),
     subBranchId: z.string().uuid().optional().nullable(),
-    categoryId: z.string().uuid(),
+    categoryId: z.string().uuid().optional().nullable(),
+    categoryName: z.string().min(2).optional().nullable(),
     projectId: z.string().uuid().optional().nullable(),
     engagementId: z.string().uuid().optional().nullable(),
     financialAccountId: z.string().uuid().optional().nullable(),
     title: z.string().min(2),
     amount: z.coerce.number().positive(),
     gstInputAmount: z.coerce.number().min(0).default(0),
-    expenseDate: z.string(),
-    paymentMode: z.string().min(2),
+    expenseDate: z.string().default(() => new Date().toISOString().slice(0, 10)),
+    paymentMode: z.string().min(2).default("UPI"),
     vendorName: z.string().optional().nullable(),
     notes: z.string().optional().nullable(),
   }).parse({
     ...req.body,
+    categoryId: req.body.categoryId || null,
+    categoryName: req.body.categoryName || null,
     subBranchId: req.body.subBranchId || null,
     projectId: req.body.projectId || null,
     engagementId: req.body.engagementId || null,
@@ -1385,6 +1663,15 @@ export const createExpenses = asyncHandler(async (req, res) => {
   });
 
   await assertBranchAccess(req, b.branchId, b.subBranchId);
+  let resolvedCategoryId = b.categoryId || null;
+  if (!resolvedCategoryId) {
+    const desiredName = (b.categoryName || (b.projectId ? "Project Expense" : "General Expense")).trim();
+    let cat = await req.tenantDb.expenseCategory.findFirst({ where: { scopeKey: "COMPANY", name: desiredName } });
+    if (!cat) {
+      cat = await req.tenantDb.expenseCategory.create({ data: { name: desiredName, scopeKey: "COMPANY", isPersonal: false, ownerUserId: null } });
+    }
+    resolvedCategoryId = cat.id;
+  }
   const expenseCode = await nextDocumentNumber(req.tenantDb, { docType: "EXPENSE", prefix: "EXP", financialYear: getFinancialYear(), branchId: b.branchId });
   const rule = await req.tenantDb.approvalRule.findUnique({ where: { actionCode: "EXPENSE_CLAIM" } });
   const needsApproval = rule?.isActive && (!rule.thresholdAmount || b.amount >= Number(rule.thresholdAmount)) && !req.user!.isSuperAdmin;
@@ -1395,7 +1682,7 @@ export const createExpenses = asyncHandler(async (req, res) => {
       data: {
         branchId: b.branchId,
         subBranchId: b.subBranchId ?? null,
-        categoryId: b.categoryId,
+        categoryId: resolvedCategoryId,
         projectId: b.projectId ?? null,
         engagementId: b.engagementId ?? null,
         title: b.title,

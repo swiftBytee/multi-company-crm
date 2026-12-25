@@ -92,11 +92,11 @@ export function EngagementDetailPage({ engagementId }: { engagementId: string })
 
   const { data: users = [] } = useQuery({
     queryKey: ["rbac-users"], enabled: isAdmin,
-    queryFn: async () => (await apiClient.get<Array<{ id: string; fullName: string; email: string }>>("/api/rbac/users")).data,
+    queryFn: async () => (await apiClient.get<Array<{ id: string; fullName: string; email: string }>>("/api/rbac/users", { all: "true" })).data,
   });
   const { data: teams = [] } = useQuery({
     queryKey: ["rbac-teams"], enabled: isAdmin,
-    queryFn: async () => (await apiClient.get<Array<{ id: string; name: string }>>("/api/rbac/teams")).data,
+    queryFn: async () => (await apiClient.get<Array<{ id: string; name: string }>>("/api/rbac/teams", { all: "true" })).data,
   });
 
   const [selectedCycleId, setSelectedCycleId] = useState<string>("");

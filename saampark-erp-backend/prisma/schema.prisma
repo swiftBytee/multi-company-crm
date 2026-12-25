@@ -353,19 +353,21 @@ model DocumentSequence {
 // ============================================================================
 
 model TenantUserRef {
-  id             String   @id @default(uuid())
-  masterUserId   String   @unique
-  linkedClientId String?  @unique
-  fullName       String
+  id              String            @id @default(uuid())
+  masterUserId    String            @unique
+  linkedClientId  String?           @unique
+  fullName        String
   email           String
   phone           String?
+  dateOfBirth     DateTime?         @db.Date
+  profileStatus   TeamProfileStatus @default(ACTIVE)
   emailVerifiedAt DateTime?
   phoneVerifiedAt DateTime?
   avatarUrl       String?
-  isSuperAdmin   Boolean  @default(false)
-  isActive       Boolean  @default(true)
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  isSuperAdmin    Boolean           @default(false)
+  isActive        Boolean           @default(true)
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
 
   linkedClient              Client?                    @relation("ClientPortalUser", fields: [linkedClientId], references: [id])
   branchAccess              UserBranchAccess[]
@@ -443,6 +445,9 @@ model TenantUserRef {
   verifiedPublicOrders      PublicPurchaseOrder[]      @relation("PublicOrderVerifier")
   kycVerifiedProfiles       EmployeeProfile[]          @relation("EmployeeKycVerifier")
   verificationOtps          UserVerificationOtp[]
+  profileChangeRequests     ProfileChangeRequest[]     @relation("ProfileChangeSubject")
+  reviewedProfileRequests   ProfileChangeRequest[]     @relation("ProfileChangeReviewer")
+  createdProjectAddons      ProjectAddon[]             @relation("ProjectAddonCreator")
 }
 
 model UserBranchAccess {
@@ -750,15 +755,18 @@ model Lead {
   lockedAt          DateTime?
   unlockedById      String?
   unlockedAt        DateTime?
-  isPrivate         Boolean       @default(false)
-  convertedClientId String?
-  deletedAt         DateTime?
+  isPrivate          Boolean       @default(false)
+  isExistingCustomer Boolean       @default(false)
+  existingClientId   String?
+  convertedClientId  String?
+  deletedAt          DateTime?
   deletedById       String?
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
 
   branch         Branch                 @relation(fields: [branchId], references: [id])
   subBranch      SubBranch?             @relation(fields: [subBranchId], references: [id])
+  existingClient Client?                @relation("ExistingCustomerLeads", fields: [existingClientId], references: [id], onDelete: SetNull)
   interestedCat  ServiceCategory?       @relation(fields: [interestedCatId], references: [id])
   telecaller     TenantUserRef?         @relation("LeadTelecaller", fields: [telecallerId], references: [id])
   owner          TenantUserRef?         @relation("LeadOwner", fields: [ownerId], references: [id])
@@ -868,7 +876,8 @@ model Client {
   branch         Branch                  @relation(fields: [branchId], references: [id])
   subBranch      SubBranch?              @relation(fields: [subBranchId], references: [id])
   referredByUser TenantUserRef?          @relation("ClientReferrerUser", fields: [referredByUserId], references: [id], onDelete: SetNull)
-  portalUser     TenantUserRef?          @relation("ClientPortalUser")
+  portalUser            TenantUserRef?          @relation("ClientPortalUser")
+  existingCustomerLeads Lead[]                  @relation("ExistingCustomerLeads")
   contacts       ClientContact[]
   tags           ClientTagMap[]
   quotations     Quotation[]
@@ -1268,6 +1277,52 @@ model Project {
   invoices              Invoice[]
   vaultRecords          SecretVaultRecord[]
   timesheets            WorkTimesheetLog[]
+  addons                ProjectAddon[]
+}
+
+model ProjectAddon {
+  id          String             @id @default(uuid())
+  projectId   String
+  title       String
+  description String?            @db.Text
+  amount      Decimal            @db.Decimal(12, 2)
+  gstRate     Decimal            @default(18.00) @db.Decimal(5, 2)
+  billingType BillingTaxType     @default(GST)
+  status      ProjectAddonStatus @default(PENDING)
+  invoiceId   String?
+  createdById String?
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  project   Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  invoice   Invoice?       @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  createdBy TenantUserRef? @relation("ProjectAddonCreator", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([projectId, status])
+}
+
+model ProfileChangeRequest {
+  id                  String             @id @default(uuid())
+  userId              String
+  requestType         ProfileRequestType
+  targetDocumentId    String?
+  proposedChangesJson Json?
+  documentType        EmployeeDocType?
+  documentTitle       String?
+  documentNumber      String?
+  documentUrl         String?
+  reason              String?            @db.Text
+  status              ApprovalStatus     @default(PENDING)
+  reviewerRemarks     String?            @db.Text
+  reviewedById        String?
+  reviewedAt          DateTime?
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+
+  user       TenantUserRef  @relation("ProfileChangeSubject", fields: [userId], references: [id], onDelete: Cascade)
+  reviewedBy TenantUserRef? @relation("ProfileChangeReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([userId, status, createdAt])
 }
 
 model ProjectAssignment {
@@ -1554,6 +1609,7 @@ model Invoice {
   amountPaid               Decimal                  @default(0.00) @db.Decimal(12, 2)
   balanceDue               Decimal                  @db.Decimal(12, 2)
   status                   InvoiceStatus            @default(UNPAID)
+  showDueDate              Boolean                  @default(true)
   publicVerifyToken        String                   @unique @default(uuid())
   isReferred               Boolean                  @default(false)
   referredByUserId         String?
@@ -1596,6 +1652,7 @@ model Invoice {
   @@index([projectId])
   @@index([quotationId])
   @@index([legalRecordId])
+  projectAddons            ProjectAddon[]
 }
 
 model InvoiceItem {
@@ -2764,6 +2821,28 @@ enum KycStatus {
   SUBMITTED
   VERIFIED
   REJECTED
+}
+
+enum TeamProfileStatus {
+  ACTIVE
+  INCOMPLETE
+  PENDING_APPROVAL
+  UPDATE_REQUESTED
+  SUSPENDED
+}
+
+enum ProfileRequestType {
+  PROFILE_UPDATE
+  DOCUMENT_UPLOAD
+  DOCUMENT_DELETE
+  STATUS_CHANGE
+}
+
+enum ProjectAddonStatus {
+  PENDING
+  INVOICED
+  PAID
+  CANCELLED
 }
 
 enum KycPayoutPolicy {

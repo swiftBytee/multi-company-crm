@@ -1,5 +1,6 @@
 import { asyncHandler } from "../../shared/asyncHandler";
 import { sendSuccess } from "../../shared/response";
+import { paginateArray, parsePagination, sendPaginated } from "../../shared/pagination";
 import { encryptSecret } from "../../shared/crypto";
 import { dispatchTenantEmail } from "../../shared/mailer";
 import { toPublicUploadUrl } from "../../shared/middleware/upload";
@@ -386,24 +387,23 @@ export const upsertSettings = asyncHandler(async (req, res) => {
 
 // --- Branches ---
 export const listBranches = asyncHandler(async (req, res) => {
+  const p = parsePagination(req, { defaultLimit: 15 });
   const scope = await resolveUserBranchScope(req);
-  const branches = await req.tenantDb.branch.findMany({
-    where: scope.unrestricted ? {} : { id: { in: scope.allowedBranchIds } },
-    include: { subBranches: { orderBy: { name: "asc" } }, themePalette: true, billingProfiles: true },
-    orderBy: [{ isHeadOffice: "desc" }, { name: "asc" }],
-  });
-
-  if (scope.unrestricted) {
-    return sendSuccess(res, branches);
-  }
-
-  const filtered = branches.map((b) => ({
-    ...b,
-    subBranches: scope.fullBranchIds.includes(b.id)
-      ? b.subBranches
-      : b.subBranches.filter((sb) => (scope.allowedSubBranchIdsByBranch[b.id] ?? []).includes(sb.id)),
-  }));
-  return sendSuccess(res, filtered);
+  const where = {
+    ...(scope.unrestricted ? {} : { id: { in: scope.allowedBranchIds } }),
+    ...(p.search ? { OR: [{ name: { contains: p.search } }, { branchCode: { contains: p.search } }, { city: { contains: p.search } }, { state: { contains: p.search } }] } : {}),
+  };
+  const [branches, total] = await Promise.all([
+    req.tenantDb.branch.findMany({ where, include: { subBranches: { orderBy: { name: "asc" } }, themePalette: true, billingProfiles: true }, orderBy: [{ isHeadOffice: "desc" }, { name: "asc" }], skip: p.skip, take: p.take }),
+    req.tenantDb.branch.count({ where }),
+  ]);
+  const result = scope.unrestricted
+    ? branches
+    : branches.map((b) => ({
+        ...b,
+        subBranches: scope.fullBranchIds.includes(b.id) ? b.subBranches : b.subBranches.filter((sb) => (scope.allowedSubBranchIdsByBranch[b.id] ?? []).includes(sb.id)),
+      }));
+  return sendPaginated(res, result, total, p);
 });
 
 export const createBranches = asyncHandler(async (req, res) => {
@@ -416,24 +416,22 @@ export const updateBranches = asyncHandler(async (req, res) => {
 
 // --- Sub-Branches ---
 export const listSubBranches = asyncHandler(async (req, res) => {
+  const p = parsePagination(req, { defaultLimit: 15 });
   const scope = await resolveUserBranchScope(req);
   const reqBranchId = req.query.branchId ? String(req.query.branchId) : undefined;
+  const where = {
+    ...(reqBranchId ? { branchId: reqBranchId } : {}),
+    ...(!scope.unrestricted ? { branchId: { in: scope.allowedBranchIds } } : {}),
+    ...(p.search ? { OR: [{ name: { contains: p.search } }, { subBranchCode: { contains: p.search } }, { city: { contains: p.search } }, { state: { contains: p.search } }] } : {}),
+  };
   const rows = await req.tenantDb.subBranch.findMany({
-    where: {
-      ...(reqBranchId ? { branchId: reqBranchId } : {}),
-      ...(!scope.unrestricted ? { branchId: { in: scope.allowedBranchIds } } : {}),
-    },
+    where,
     include: { branch: { select: { id: true, name: true, branchCode: true } }, themePalette: true, billingProfiles: true },
     orderBy: [{ branch: { name: "asc" } }, { name: "asc" }],
   });
-  const filtered = scope.unrestricted
-    ? rows
-    : rows.filter(
-        (sb) =>
-          scope.fullBranchIds.includes(sb.branchId) ||
-          (scope.allowedSubBranchIdsByBranch[sb.branchId] ?? []).includes(sb.id)
-      );
-  return sendSuccess(res, filtered);
+  const filtered = scope.unrestricted ? rows : rows.filter((sb) => scope.fullBranchIds.includes(sb.branchId) || (scope.allowedSubBranchIdsByBranch[sb.branchId] ?? []).includes(sb.id));
+  const { items, total } = paginateArray(filtered, p);
+  return sendPaginated(res, items, total, p);
 });
 
 export const createSubBranches = asyncHandler(async (req, res) => {
@@ -574,7 +572,12 @@ export const updateEmailTriggers = asyncHandler(async (req, res) => {
 });
 
 export const listEmailLogs = asyncHandler(async (req, res) => {
-  return sendSuccess(res, await req.tenantDb.emailDispatchLog.findMany({ orderBy: { sentAt: "desc" }, take: 100 }));
+  const p = parsePagination(req, { defaultLimit: 20 });
+  const [rows, total] = await Promise.all([
+    req.tenantDb.emailDispatchLog.findMany({ orderBy: { sentAt: "desc" }, skip: p.skip, take: p.take }),
+    req.tenantDb.emailDispatchLog.count(),
+  ]);
+  return sendPaginated(res, rows, total, p);
 });
 
 export const listUnits = asyncHandler(async (req, res) => {

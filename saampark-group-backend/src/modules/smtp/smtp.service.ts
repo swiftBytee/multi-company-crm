@@ -76,3 +76,45 @@ export async function sendTestEmail(purpose: string, toEmail: string) {
 
   return { messageId: info.messageId, fromEmail: cfg.fromEmail, toEmail };
 }
+
+export async function sendGroupEmail(params: {
+  to: string;
+  subject: string;
+  html: string;
+  text?: string;
+  purpose?: string;
+}): Promise<boolean> {
+  try {
+    const cfg =
+      (params.purpose
+        ? await prisma.groupSmtpConfig.findFirst({ where: { purpose: params.purpose, isActive: true } })
+        : null) ??
+      (await prisma.groupSmtpConfig.findFirst({ where: { purpose: "DEFAULT", isActive: true } })) ??
+      (await prisma.groupSmtpConfig.findFirst({ where: { isActive: true } }));
+
+    if (!cfg) {
+      console.warn("[GroupSMTP] No active Group SMTP config found; skipping email to", params.to);
+      return false;
+    }
+
+    const transporter = nodemailer.createTransport({
+      host: cfg.host,
+      port: cfg.port,
+      secure: cfg.secure,
+      auth: { user: cfg.username, pass: decryptSecret(cfg.passwordEncrypted) },
+    });
+
+    await transporter.sendMail({
+      from: `"${cfg.fromName}" <${cfg.fromEmail}>`,
+      to: params.to,
+      replyTo: cfg.replyToEmail ?? undefined,
+      subject: params.subject,
+      html: params.html,
+      text: params.text,
+    });
+    return true;
+  } catch (err) {
+    console.warn("[GroupSMTP] Failed to send email:", err);
+    return false;
+  }
+}

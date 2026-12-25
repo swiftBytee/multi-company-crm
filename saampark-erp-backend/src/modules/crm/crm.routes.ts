@@ -62,8 +62,19 @@ router.post("/leads", requirePermission("LEADS", "canCreate"), validateBody(z.ob
   reminderDate: z.string().optional().nullable(),
   reminderTime: z.string().optional(),
   reminderNotes: z.string().optional(),
+  isExistingCustomer: z.boolean().default(false),
+  existingClientId: z.string().uuid().optional().nullable(),
   tagIds: z.array(z.string().uuid()).optional(),
 })), crmController.createLeads);
+
+router.post("/leads/bulk-stage", requirePermission("LEADS", "canEdit"), validateBody(z.object({
+  leadIds: z.array(z.string().uuid()).min(1),
+  stages: z.array(z.nativeEnum(LeadStatus)).min(1),
+  remarks: z.string().optional(),
+  reminderDate: z.string().optional().nullable(),
+  reminderTime: z.string().optional().nullable(),
+  clientOtp: z.string().length(6).optional(),
+})), crmController.bulkAdvanceLeadStages);
 
 // Request 6-digit Client Email OTP before Admin manually marks Lead as WON
 router.post("/leads/:id/request-won-otp", requireAdminOrSuperAdmin, crmController.createLeadsRequestWonOtp);
@@ -119,6 +130,8 @@ router.patch("/leads/:id", requirePermission("LEADS", "canEdit"), validateBody(z
   reminderDate: z.string().optional().nullable(),
   reminderTime: z.string().optional().nullable(),
   reminderNotes: z.string().optional().nullable(),
+  isExistingCustomer: z.boolean().optional(),
+  existingClientId: z.string().uuid().optional().nullable(),
 })), crmController.updateLeads);
 
 router.delete("/leads/:id", requireAdminOrSuperAdmin, crmController.deleteLeads);
@@ -198,5 +211,9 @@ router.post("/clients/:id/portal-credentials", requireAdminOrSuperAdmin, validat
   portalEnabled: z.boolean().default(true),
   sendEmail: z.boolean().default(true),
 })), crmController.createClientsPortalCredentials);
+
+router.patch("/clients/:id/portal-status", requireAdminOrSuperAdmin, validateBody(z.object({
+  portalEnabled: z.boolean(),
+})), crmController.toggleClientPortalStatus);
 
 export default router;

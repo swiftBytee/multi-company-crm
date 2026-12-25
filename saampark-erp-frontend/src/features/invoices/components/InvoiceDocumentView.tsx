@@ -30,7 +30,7 @@ function formatDateIn(dateStr?: string | null): string {
   const dd = String(d.getDate()).padStart(2, "0");
   const mm = String(d.getMonth() + 1).padStart(2, "0");
   const yyyy = d.getFullYear();
-  return `${dd}-${mm}-${yyyy}`;
+  return `${dd}/${mm}/${yyyy}`;
 }
 
 function formatInr(val: number | string | null | undefined): string {
@@ -230,15 +230,11 @@ export function InvoiceDocumentView({
         <div className="grid grid-cols-1 md:grid-cols-[110px_1fr_215px] gap-4 items-center">
           {/* Logo */}
           <div className="w-[104px] h-[104px] rounded-sm border border-slate-200 bg-white flex items-center justify-center p-2 shadow-2xs mx-auto md:mx-0">
-            {bp?.invoiceLogoUrl ? (
-              <img
-                src={resolveUploadUrl(bp.invoiceLogoUrl)}
-                alt={bp.billingEntityName || "Logo"}
-                className="max-w-full max-h-full object-contain"
-              />
-            ) : (
-              <Building2 size={36} style={{ color: theme.primaryHex }} />
-            )}
+            <img
+              src={bp?.invoiceLogoUrl ? resolveUploadUrl(bp.invoiceLogoUrl) : "/saampark-logo.png"}
+              alt={bp?.billingEntityName || "Logo"}
+              className="max-w-full max-h-full object-contain"
+            />
           </div>
 
           {/* Center Identity & Registrations */}
@@ -308,8 +304,7 @@ export function InvoiceDocumentView({
             <div className="grid grid-cols-[52px_1fr] gap-y-0.5 text-[10px] pt-1 border-t border-white/20">
               <span className="opacity-80 uppercase">Date:</span>
               <span className="font-mono font-bold">{formatDateIn(invoice.invoiceDate)}</span>
-              <span className="opacity-80 uppercase">Due:</span>
-              <span className="font-mono font-bold">{formatDateIn(invoice.dueDate)}</span>
+              {invoice.showDueDate !== false && Number(invoice.balanceDue) > 0 && (<><span className="opacity-80 uppercase">Due:</span><span className="font-mono font-bold">{formatDateIn(invoice.dueDate)}</span></>)}
             </div>
           </div>
         </div>
@@ -350,15 +345,11 @@ export function InvoiceDocumentView({
             className="border rounded-sm px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[10.5px]"
           >
             <div className="flex items-center gap-2.5">
-              {bp?.invoiceLogoUrl ? (
-                <img
-                  src={resolveUploadUrl(bp.invoiceLogoUrl)}
-                  alt="Branch"
-                  className="w-7 h-7 object-contain rounded-sm bg-white border border-blue-200 p-0.5"
-                />
-              ) : (
-                <Building2 size={16} className="text-blue-600" />
-              )}
+              <img
+                src={bp?.invoiceLogoUrl ? resolveUploadUrl(bp.invoiceLogoUrl) : "/saampark-logo.png"}
+                alt="Branch"
+                className="w-7 h-7 object-contain rounded-sm bg-white border border-blue-200 p-0.5"
+              />
               <div>
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <span className="font-extrabold text-blue-700 uppercase">BRANCH:</span>
@@ -768,10 +759,7 @@ export function InvoiceDocumentView({
                 <span>Current Balance (Total Due)</span>
                 <span className="font-mono">{formatInr(invoice.balanceDue)}</span>
               </div>
-              <div className="flex justify-between text-slate-500 text-[10.5px]">
-                <span>Next Due Date</span>
-                <span className="font-mono font-bold text-slate-800">{m.nextDueDateStr}</span>
-              </div>
+              {invoice.showDueDate !== false && Number(invoice.balanceDue) > 0 && (<div className="flex justify-between text-slate-500 text-[10.5px]"><span>Next Due Date</span><span className="font-mono font-bold text-slate-800">{m.nextDueDateStr}</span></div>)}
             </div>
           </div>
         </div>
@@ -879,7 +867,8 @@ export function buildInvoicePrintHtml(
   const m = extractComputedModel(invoice, themeOverride);
   const { theme, bp, isGst } = m;
 
-  const logoSrc = bp?.invoiceLogoUrl ? resolveUploadUrl(bp.invoiceLogoUrl) : "";
+  const fallbackLogo = typeof window !== "undefined" ? `${window.location.origin}/saampark-logo.png` : "/saampark-logo.png";
+  const logoSrc = bp?.invoiceLogoUrl ? resolveUploadUrl(bp.invoiceLogoUrl) : fallbackLogo;
   const payQrSrc = m.payQrUrl ? resolveUploadUrl(m.payQrUrl) : "";
   const stampSrc = bp?.companyStampUrl ? resolveUploadUrl(bp.companyStampUrl) : "";
   const sigSrc = bp?.signatureImageUrl ? resolveUploadUrl(bp.signatureImageUrl) : "";
@@ -1115,7 +1104,7 @@ export function buildInvoicePrintHtml(
         <div class="inv-no mono">${escapeHtml(invoice.invoiceNo)}</div>
         <div class="inv-dates">
           <span>DATE:</span><b class="mono">${escapeHtml(formatDateIn(invoice.invoiceDate))}</b>
-          <span>DUE:</span><b class="mono">${escapeHtml(formatDateIn(invoice.dueDate))}</b>
+          ${invoice.showDueDate !== false && Number(invoice.balanceDue) > 0 ? `<span>DUE:</span><b class="mono">${escapeHtml(formatDateIn(invoice.dueDate))}</b>` : ""}
         </div>
       </div>
     </div>
@@ -1264,7 +1253,7 @@ export function buildInvoicePrintHtml(
         <div style="border-top:1px solid #e2e8f0;padding-top:6px;">
           <div class="sum-row green bold"><span>Received Amount</span><span class="mono">${formatInr(invoice.amountPaid)}</span></div>
           <div class="sum-row red bold"><span>Current Balance (Total Due)</span><span class="mono">${formatInr(invoice.balanceDue)}</span></div>
-          <div class="sum-row muted" style="margin:0;"><span>Next Due Date</span><span class="mono bold" style="color:#0f172a;">${escapeHtml(m.nextDueDateStr)}</span></div>
+          ${invoice.showDueDate !== false && Number(invoice.balanceDue) > 0 ? `<div class="sum-row muted" style="margin:0;"><span>Next Due Date</span><span class="mono bold" style="color:#0f172a;">${escapeHtml(m.nextDueDateStr)}</span></div>` : ""}
         </div>
       </div>
     </div>

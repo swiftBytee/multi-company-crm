@@ -8,6 +8,16 @@ export const listByRoleSlugsInternal = asyncHandler(async (req: Request, res: Re
   return sendSuccess(res, users, "Matching role users fetched");
 });
 
+export const listByCompanyInternal = asyncHandler(async (req: Request, res: Response) => {
+  const users = await service.listUsersByCompanyInternal(req.params.companyId);
+  return sendSuccess(res, users, "Company users fetched");
+});
+
+export const createCompanyUserInternal = asyncHandler(async (req: Request, res: Response) => {
+  const result = await service.createCompanyUserInternal(req.body);
+  return sendSuccess(res, result, "Company user provisioned", 201);
+});
+
 export const list = asyncHandler(async (req: Request, res: Response) => {
   const page = Math.max(1, Number(req.query.page || 1));
   const limit = Math.min(100, Math.max(1, Number(req.query.limit || 25)));
@@ -30,6 +40,16 @@ export const update = asyncHandler(async (req: Request, res: Response) => {
 
 export const resetPassword = asyncHandler(async (req: Request, res: Response) => {
   return sendSuccess(res, await service.resetUserPassword(req.params.id, req.body.newPassword, req.groupUser!.sub), "Password reset");
+});
+
+export const sendContactChangeOtp = asyncHandler(async (req: Request, res: Response) => {
+  const data = await service.sendUserContactChangeOtp(req.params.id, req.body.channel, req.body.newValue, req.groupUser!.sub);
+  return sendSuccess(res, data, "Verification OTP sent");
+});
+
+export const verifyContactChangeOtp = asyncHandler(async (req: Request, res: Response) => {
+  const data = await service.verifyUserContactChangeOtp(req.params.id, req.body.channel, req.body.newValue, req.body.otp, req.groupUser!.sub);
+  return sendSuccess(res, data, "Contact updated after OTP verification");
 });
 
 export const assignRole = asyncHandler(async (req: Request, res: Response) => {

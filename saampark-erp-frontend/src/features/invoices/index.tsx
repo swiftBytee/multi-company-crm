@@ -30,7 +30,8 @@ import { Tabs } from "@/common/components/Tabs";
 import { Button } from "@/common/components/ui/button";
 import { useModulePermission, useTenantStore } from "@/store/useTenantStore";
 import { useConfirm } from "@/common/hooks/useConfirm";
-import { useCancelInvoice, useInvoices } from "./hooks/useInvoices";
+import { useServerTableState } from "@/common/hooks/useServerTableState";
+import { useCancelInvoice, usePaginatedInvoices } from "./hooks/useInvoices";
 import type { InvoiceFormValues, InvoiceRecord } from "./schemas/invoice.schema";
 import type { InvoicePrefill } from "./components/InvoiceForm";
 import { RecordReceiptModal } from "./components/RecordReceiptModal";
@@ -65,9 +66,15 @@ export function InvoicesIndex() {
   const confirm = useConfirm();
   const [filterTab, setFilterTab] = useState("ALL");
 
-  // Fetch all invoices once so KPI cards & tab counts stay accurate and instant
   const activeFinancialYear = useTenantStore((s) => s.activeFinancialYear);
-  const { data = [], isLoading } = useInvoices({ financialYear: activeFinancialYear });
+  const tbl = useServerTableState({ defaultLimit: 15, defaultSortBy: "createdAt" });
+  const { data: res, isLoading, isFetching } = usePaginatedInvoices({
+    ...tbl.queryParams,
+    filterTab: filterTab !== "ALL" ? filterTab : undefined,
+    financialYear: activeFinancialYear && activeFinancialYear !== "ALL" ? activeFinancialYear : undefined,
+  });
+  const data = res?.items ?? [];
+  const serverSummary = res?.meta.summary;
   const cancelMut = useCancelInvoice();
 
   const [formOpen, setFormOpen] = useState(false);
@@ -107,28 +114,22 @@ export function InvoicesIndex() {
     [data]
   );
 
-  // Executive KPIs across non-cancelled invoices
   const activeInvoices = useMemo(() => enriched.filter((i) => i.status !== "CANCELLED"), [enriched]);
-  const totalInvoiced = Math.round(activeInvoices.reduce((s, i) => s + Number(i.grandTotal || 0), 0));
-  const totalCollected = Math.round(activeInvoices.reduce((s, i) => s + Number(i.amountPaid || 0), 0));
-  const totalReceivable = Math.round(activeInvoices.reduce((s, i) => s + Number(i.balanceDue || 0), 0));
-  const overdueDueNowTotal = Math.round(activeInvoices.reduce((s, i) => s + i.planSummary.overdueAmountNow, 0));
-  const futureEmiTotal = Math.round(activeInvoices.reduce((s, i) => s + i.planSummary.futureScheduledAmount, 0));
+  const totalInvoiced = serverSummary?.totalInvoiced ?? Math.round(activeInvoices.reduce((s, i) => s + Number(i.grandTotal || 0), 0));
+  const totalCollected = serverSummary?.totalCollected ?? Math.round(activeInvoices.reduce((s, i) => s + Number(i.amountPaid || 0), 0));
+  const totalReceivable = serverSummary?.totalReceivable ?? Math.round(activeInvoices.reduce((s, i) => s + Number(i.balanceDue || 0), 0));
+  const overdueDueNowTotal = serverSummary?.overdueDueNowTotal ?? Math.round(activeInvoices.reduce((s, i) => s + i.planSummary.overdueAmountNow, 0));
+  const futureEmiTotal = serverSummary?.futureEmiTotal ?? Math.round(activeInvoices.reduce((s, i) => s + i.planSummary.futureScheduledAmount, 0));
   const emiInvoices = useMemo(() => enriched.filter((i) => i.planSummary.isEmiOrSplit), [enriched]);
   const overdueInvoices = useMemo(() => activeInvoices.filter((i) => i.planSummary.isInvoiceOverdue), [activeInvoices]);
-  const gstCount = enriched.filter((i) => i.billingType === "GST").length;
-  const nonGstCount = enriched.filter((i) => i.billingType === "NON_GST").length;
-  const referredCount = enriched.filter((i) => i.isReferred).length;
+  const allCount = serverSummary?.allCount ?? res?.meta.total ?? enriched.length;
+  const emiCount = serverSummary?.emiCount ?? emiInvoices.length;
+  const overdueCount = serverSummary?.overdueCount ?? overdueInvoices.length;
+  const gstCount = serverSummary?.gstCount ?? enriched.filter((i) => i.billingType === "GST").length;
+  const nonGstCount = serverSummary?.nonGstCount ?? enriched.filter((i) => i.billingType === "NON_GST").length;
+  const referredCount = serverSummary?.referredCount ?? enriched.filter((i) => i.isReferred).length;
   const overallColPct = totalInvoiced > 0 ? Math.round((totalCollected / totalInvoiced) * 100) : 0;
-
-  const displayedRows = useMemo(() => {
-    if (filterTab === "EMI") return emiInvoices;
-    if (filterTab === "OVERDUE") return overdueInvoices;
-    if (filterTab === "GST") return enriched.filter((i) => i.billingType === "GST");
-    if (filterTab === "NON_GST") return enriched.filter((i) => i.billingType === "NON_GST");
-    if (filterTab === "REFERRED") return enriched.filter((i) => i.isReferred);
-    return enriched;
-  }, [enriched, emiInvoices, overdueInvoices, filterTab]);
+  const displayedRows = enriched;
 
   const handleCancel = useCallback(
     async (inv: InvoiceRecord) => {
@@ -454,20 +455,20 @@ export function InvoicesIndex() {
         <KpiCard
           icon={SplitSquareHorizontal}
           colorClass="bg-gradient-to-br from-violet-500 to-purple-600"
-          value={emiInvoices.length}
+          value={emiCount}
           label="EMI / Split Invoices"
-          badgeText={`${emiInvoices.filter((i) => i.planSummary.unpaidSplits > 0).length} Active Plans`}
+          badgeText={`${emiCount} Split Plans`}
           badgeTone="purple"
         />
       </div>
 
       <Tabs
         activeTab={filterTab}
-        onChange={setFilterTab}
+        onChange={(v) => { setFilterTab(v); tbl.setPage(1); }}
         tabs={[
-          { id: "ALL", label: `All (${enriched.length})` },
-          { id: "EMI", label: `EMI / Split Plans (${emiInvoices.length})` },
-          { id: "OVERDUE", label: `Overdue (${overdueInvoices.length})` },
+          { id: "ALL", label: `All (${allCount})` },
+          { id: "EMI", label: `EMI / Split Plans (${emiCount})` },
+          { id: "OVERDUE", label: `Overdue (${overdueCount})` },
           { id: "GST", label: `GST (${gstCount})` },
           { id: "NON_GST", label: `Non-GST (${nonGstCount})` },
           { id: "REFERRED", label: `Referred (${referredCount})` },
@@ -478,11 +479,12 @@ export function InvoicesIndex() {
         columns={columns}
         data={displayedRows}
         isLoading={isLoading}
+        serverPagination={tbl.bindServerPagination(res?.meta, isFetching)}
         exportFilename={`invoices-${activeFinancialYear.replace("/", "-")}.csv`}
         quickFilters={[
-          { id: "status", label: "Statuses", options: ["UNPAID", "PARTIALLY_PAID", "OVERDUE", "PAID", "CANCELLED"].map((s) => ({ value: s, label: s.replaceAll("_", " ") })), predicate: (r, val) => r.status === val },
-          { id: "source", label: "Sources", options: ["DIRECT", "PROJECT", "SUBSCRIPTION_DM", "QUOTATION", "LEGAL_SERVICE"].map((s) => ({ value: s, label: s.replaceAll("_", " ") })), predicate: (r, val) => r.sourceType === val },
-          { id: "plan", label: "Payment Plans", options: [{ value: "EMI", label: "EMI / Split Plans" }, { value: "FULL", label: "One-Time Full" }], predicate: (r, val) => (val === "EMI" ? r.planSummary.isEmiOrSplit : !r.planSummary.isEmiOrSplit) },
+          { id: "status", label: "Statuses", options: ["UNPAID", "PARTIALLY_PAID", "OVERDUE", "PAID", "CANCELLED"].map((s) => ({ value: s, label: s.replaceAll("_", " ") })) },
+          { id: "sourceType", label: "Sources", options: ["DIRECT", "PROJECT", "SUBSCRIPTION_DM", "QUOTATION", "LEGAL_SERVICE"].map((s) => ({ value: s, label: s.replaceAll("_", " ") })) },
+          { id: "paymentPlan", label: "Payment Plans", options: [{ value: "EMI", label: "EMI / Split Plans" }, { value: "FULL", label: "One-Time Full" }] },
         ]}
         searchPlaceholder="Search invoice no, client, project, EMI status..."
       />

@@ -20,7 +20,7 @@ const ROUTE_MODULE_MAP: Array<{ prefix: string; moduleCode: string }> = [
   { prefix: "/whatsapp", moduleCode: "WHATSAPP" },
   { prefix: "/quotations", moduleCode: "QUOTATIONS" },
   { prefix: "/invoices", moduleCode: "INVOICES" },
-  { prefix: "/accounts", moduleCode: "ACCOUNTS" },
+  { prefix: "/accounts", moduleCode: "ACCOUNTS_OR_EXPENSES" },
   { prefix: "/recurring-expenses", moduleCode: "RECURRING_EXPENSES" },
   { prefix: "/services", moduleCode: "SERVICES" },
   { prefix: "/ecommerce", moduleCode: "ECOMMERCE" },
@@ -65,7 +65,8 @@ function RouteFreshWrapper({ children }: { children: ReactNode }) {
   }, [routeKey, qc]);
 
   const matchedRule = ROUTE_MODULE_MAP.find((r) => pathname === r.prefix || pathname.startsWith(r.prefix + "/"));
-  if (matchedRule && !canViewModule(matchedRule.moduleCode)) {
+  const isAllowedRoute = !matchedRule ? true : matchedRule.moduleCode === "ACCOUNTS_OR_EXPENSES" ? (canViewModule("ACCOUNTS") || canViewModule("EXPENSES")) : canViewModule(matchedRule.moduleCode);
+  if (matchedRule && !isAllowedRoute) {
     return (
       <div className="card-3d max-w-lg mx-auto my-12 p-6 text-center space-y-3">
         <ShieldAlert size={36} className="text-rose-600 mx-auto" />
@@ -99,13 +100,17 @@ export function AppShell({ children }: { children: ReactNode }) {
   if (!hydrated) return <div className="min-h-screen bg-background p-6 max-w-[1600px] mx-auto"><PageShellSkeleton /></div>;
 
   if (!token || !user) {
-    const loginUrl = process.env.NEXT_PUBLIC_GROUP_LOGIN_URL || "http://localhost:3000/login";
+    const groupLoginUrl = process.env.NEXT_PUBLIC_GROUP_LOGIN_URL || "";
     return (
       <div className="min-h-screen flex items-center justify-center p-4 bg-background">
         <div className="card-3d max-w-md w-full p-6 text-center space-y-3">
-          <h1 className="text-base font-extrabold text-foreground">Session Required</h1>
-          <p className="text-xs text-muted-foreground">Sign in through the Saampark Group portal to establish your secure single sign-on session for this company.</p>
-          <a href={loginUrl} className="inline-block"><Button>Go to Saampark Group Login</Button></a>
+          <h1 className="text-base font-extrabold text-foreground">Sign In Required</h1>
+          <p className="text-xs text-muted-foreground">Sign in directly with your company credentials to access your workspace.</p>
+          <div className="flex flex-col items-center gap-2 pt-1">
+            <Link href="/login" className="w-full"><Button className="w-full">Sign In to Company Workspace</Button></Link>
+            <Link href="/client-login" className="text-xs font-semibold text-primary hover:underline">Client 360° Portal Login</Link>
+            {groupLoginUrl && <a href={groupLoginUrl} className="text-[11px] text-muted-foreground hover:text-primary hover:underline">Executive Group SSO Login</a>}
+          </div>
         </div>
       </div>
     );
